@@ -111,9 +111,11 @@ class InterruptSafetyTests(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def _snapshot(self, db: DirIndexDB):
-        entries = db.conn.execute("SELECT COUNT(*), COALESCE(SUM(size), 0) FROM entries").fetchone()
+        dirs = db.conn.execute(
+            "SELECT COUNT(*), COALESCE(SUM(direct_file_count), 0), COALESCE(SUM(total_size), 0) FROM dirs"
+        ).fetchone()
         root = db.conn.execute("SELECT last_scan_ns FROM roots").fetchone()
-        return tuple(entries), root[0]
+        return tuple(dirs), root[0]
 
     def test_interrupt_rolls_back_and_database_stays_consistent(self) -> None:
         with DirIndexDB(self.db_path) as db:
@@ -126,7 +128,7 @@ class InterruptSafetyTests(unittest.TestCase):
         with DirIndexDB(self.db_path) as db:
             self.assertEqual(self._snapshot(db), before)
             self.assertEqual(db.conn.execute("PRAGMA integrity_check").fetchone()[0], "ok")
-            db.conn.execute("INSERT INTO entries_fts(entries_fts) VALUES('integrity-check')")
+            db.conn.execute("INSERT INTO dirs_fts(dirs_fts) VALUES('integrity-check')")
 
     def test_update_after_interrupt_completes_correctly(self) -> None:
         with DirIndexDB(self.db_path) as db:

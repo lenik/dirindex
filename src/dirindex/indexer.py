@@ -12,11 +12,11 @@ import sqlite3
 import stat
 import sys
 import time
-from dataclasses import dataclass
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
+from .blob import FileRecord, pack_files_blob, unpack_files_blob
 from .config import detect_mount_prunes, is_cachedir_tag_dir, parse_conf_file
-from .db import DirIndexDB, FTYPE_DIR, mode_to_ftype
+from .db import DirIndexDB, mode_to_ftype
 from .formatters import join_child_path, normalize_path
 from .indexer_ops import (
     IndexStats,
@@ -45,7 +45,7 @@ def load_system_config(conf_path: str = "/etc/dirindex.conf") -> Dict[str, str]:
 
 
 class DirectoryIndexer(IndexerSqlMixin):
-    """Incrementally scans a directory tree into a DirIndexDB."""
+    """Incrementally scans a directory tree into a DirIndexDB (schema v2)."""
 
     def __init__(
         self,
@@ -77,9 +77,7 @@ class DirectoryIndexer(IndexerSqlMixin):
         self.full_rescan = full_rescan
         self.verbose = verbose
         self.quiet = quiet
-        # Optional ProgressReporter (see progress.py); called once per visited directory.
         self.progress = progress
-        # Preloaded parent_id -> [dir_row, ...] cache for O(1) mtime-skip traversal.
         self._dir_children_cache: Optional[Dict[int, List[Tuple]]] = None
 
     def _effective_prunes(self, root_path: str) -> Set[str]:
@@ -93,7 +91,6 @@ class DirectoryIndexer(IndexerSqlMixin):
                     prune_bind_mounts=self.prune_bind_mounts,
                 )
             )
-        # Never prune the target root itself or any ancestor of the target root
         prunes.discard(root_path)
         anc = os.path.dirname(root_path)
         while anc and anc != root_path:
@@ -147,7 +144,6 @@ class DirectoryIndexer(IndexerSqlMixin):
 
         with self.conn:
             if enclosing is not None and enclosing.path != root_path:
-                # Updating a subtree inside an already indexed ancestor root!
                 self._update_subtree_in_root(
                     enclosing.id,
                     enclosing.last_scan_ns,
@@ -158,8 +154,6 @@ class DirectoryIndexer(IndexerSqlMixin):
                     stats,
                 )
             else:
-                # Adopt any narrower descendant roots that this root now supersedes
-                # instead of deleting millions of FTS5 rows only to re-index them.
                 prefix = "/" if root_path == "/" else root_path + "/"
                 descendant_roots = [
                     existing
@@ -192,10 +186,11 @@ class DirectoryIndexer(IndexerSqlMixin):
                     last_scan_ns = 0
                     existing_root_entry_id = None
 
-                if existing_root_entry_id is not None:
-                    row = self._fetch_entry_raw(existing_root_entry_id)
-                else:
-                    row = None
+                row = (
+                    self._fetch_dir_raw(existing_root_entry_id)
+                    if existing_root_entry_id is not None
+                    else None
+                )
 
                 if row is None:
                     self._report_phase(f"scanning {root_path}")
@@ -246,8 +241,7 @@ class DirectoryIndexer(IndexerSqlMixin):
                     ),
                 )
 
-            now_ns = time.time_ns()
-            self.db.set_meta("updated_at_ns", str(now_ns))
+            self.db.set_meta("updated_at_ns", str(time.time_ns()))
 
         stats.duration_ms = int((time.monotonic() - start_mono) * 1000)
         return stats
@@ -262,15 +256,14 @@ class DirectoryIndexer(IndexerSqlMixin):
         prunes: Set[str],
         stats: IndexStats,
     ) -> None:
-        # Walk up to find the deepest existing entry if target_path itself is brand new
         cur_path = target_path
-        row = self._fetch_entry_by_path_raw(cur_path)
+        row = self._fetch_dir_by_path_raw(cur_path)
         while row is None:
             parent_path = os.path.dirname(cur_path)
             if parent_path == cur_path:
                 break
             cur_path = parent_path
-            row = self._fetch_entry_by_path_raw(cur_path)
+            row = self._fetch_dir_by_path_raw(cur_path)
 
         if row is None:
             return
@@ -312,25 +305,25 @@ class DirectoryIndexer(IndexerSqlMixin):
             self.progress.tick(stats, dir_path)
 
         old_agg = _Agg(
+            existing_row[13],
+            existing_row[14],
             existing_row[15],
             existing_row[16],
             existing_row[17],
-            existing_row[18],
-            existing_row[19],
         )
 
         own_changed = (
             self.full_rescan
-            or st.st_mode != existing_row[5]
-            or st.st_uid != existing_row[6]
-            or st.st_gid != existing_row[7]
-            or st.st_dev != existing_row[8]
-            or st.st_ino != existing_row[9]
-            or st.st_nlink != existing_row[10]
-            or own_size != existing_row[11]
-            or own_app != existing_row[12]
-            or own_mtime != existing_row[13]
-            or own_ctime != existing_row[14]
+            or st.st_mode != existing_row[3]
+            or st.st_uid != existing_row[4]
+            or st.st_gid != existing_row[5]
+            or st.st_dev != existing_row[6]
+            or st.st_ino != existing_row[7]
+            or st.st_nlink != existing_row[8]
+            or own_size != existing_row[9]
+            or own_app != existing_row[10]
+            or own_mtime != existing_row[11]
+            or own_ctime != existing_row[12]
         )
 
         # Fast mtime-skip path: when directory mtime & ctime are unchanged (and outside
@@ -383,7 +376,7 @@ class DirectoryIndexer(IndexerSqlMixin):
                 if new_agg.as_tuple() != old_agg.as_tuple():
                     self.conn.execute(
                         """
-                        UPDATE entries
+                        UPDATE dirs
                         SET total_size = ?, total_apparent_size = ?,
                             file_count = ?, dir_count = ?, deep_mtime_ns = ?
                         WHERE id = ?
@@ -400,17 +393,39 @@ class DirectoryIndexer(IndexerSqlMixin):
                     return new_agg, True
                 return old_agg, False
 
-        # Standard incremental path: scandir + lstat, writing ONLY changed entries to SQLite.
+        # Standard incremental path: scandir + lstat, writing ONLY changed directories to SQLite.
         stats.dirs_scanned += 1
-        db_children = self._fetch_children_raw(dir_id)
-        seen_names: Set[str] = set()
+        db_child_dirs = self._fetch_child_dirs_map(dir_id)
+        old_files_blob = self._fetch_dir_files_blob(dir_id)
+        old_files: Dict[str, FileRecord] = {
+            f.name: f
+            for f in unpack_files_blob(
+                existing_row[4],
+                existing_row[5],
+                existing_row[6],
+                existing_row[11],
+                old_files_blob,
+            )
+        }
+
+        seen_dirs: Set[str] = set()
+        seen_files: Set[str] = set()
+        new_file_records: List[FileRecord] = []
 
         total_size = own_size
         total_app = own_app
         file_count = 0
         dir_count = 0
         deep_mtime = own_mtime
+
+        df_size = 0
+        df_app = 0
+        df_cnt = 0
+        df_mtime = 0
+
         any_child_changed = False
+        files_changed = False
+        file_names_changed = False
 
         try:
             it = os.scandir(dir_path)
@@ -441,23 +456,15 @@ class DirectoryIndexer(IndexerSqlMixin):
                 if self.one_file_system and cst.st_dev != root_dev:
                     continue
 
-                seen_names.add(cname)
                 new_is_dir = stat.S_ISDIR(cst.st_mode)
-                if new_is_dir and self.exclude_caches and is_cachedir_tag_dir(cpath):
-                    seen_names.discard(cname)
-                    continue
-                old_child = db_children.get(cname)
-
-                if old_child is not None and bool(old_child[3]) != new_is_dir:
-                    # Type flipped between dir and non-dir; delete old subtree first
-                    stats.deleted += self.db.delete_subtree(old_child[0])
-                    old_child = None
-                    any_child_changed = True
-
-                if old_child is not None:
-                    if new_is_dir:
+                if new_is_dir:
+                    if self.exclude_caches and is_cachedir_tag_dir(cpath):
+                        continue
+                    seen_dirs.add(cname)
+                    old_dir = db_child_dirs.get(cname)
+                    if old_dir is not None:
                         cagg, cchanged = self._update_existing_dir(
-                            existing_row=old_child,
+                            existing_row=old_dir,
                             root_id=root_id,
                             dir_path=cpath,
                             st=cst,
@@ -468,48 +475,8 @@ class DirectoryIndexer(IndexerSqlMixin):
                         )
                         if cchanged:
                             any_child_changed = True
-                        total_size += cagg.total_size
-                        total_app += cagg.total_apparent_size
-                        file_count += cagg.file_count
-                        dir_count += 1 + cagg.dir_count
-                        if cagg.deep_mtime_ns > deep_mtime:
-                            deep_mtime = cagg.deep_mtime_ns
                     else:
-                        csize = _stat_disk_size(cst)
-                        capp = int(cst.st_size)
-                        cmtime = cst.st_mtime_ns
-                        cctime = cst.st_ctime_ns
-                        file_changed = (
-                            self.full_rescan
-                            or cmtime != old_child[13]
-                            or cctime != old_child[14]
-                            or csize != old_child[11]
-                            or capp != old_child[12]
-                            or cst.st_mode != old_child[5]
-                            or cst.st_uid != old_child[6]
-                            or cst.st_gid != old_child[7]
-                            or cst.st_dev != old_child[8]
-                            or cst.st_ino != old_child[9]
-                            or cst.st_nlink != old_child[10]
-                        )
-                        if file_changed:
-                            cftype = mode_to_ftype(cst.st_mode)
-                            cagg = _Agg(csize, capp, 0, 0, cmtime)
-                            self._update_entry_row(
-                                old_child[0], cftype, cst, csize, capp, cagg
-                            )
-                            stats.updated += 1
-                            any_child_changed = True
-                        else:
-                            stats.files_unchanged += 1
-                        total_size += csize
-                        total_app += capp
-                        file_count += 1
-                        if cmtime > deep_mtime:
-                            deep_mtime = cmtime
-                else:
-                    any_child_changed = True
-                    if new_is_dir:
+                        any_child_changed = True
                         _cid, cagg = self._index_new_dir(
                             parent_id=dir_id,
                             root_id=root_id,
@@ -520,53 +487,99 @@ class DirectoryIndexer(IndexerSqlMixin):
                             prunes=prunes,
                             stats=stats,
                         )
-                        total_size += cagg.total_size
-                        total_app += cagg.total_apparent_size
-                        file_count += cagg.file_count
-                        dir_count += 1 + cagg.dir_count
-                        if cagg.deep_mtime_ns > deep_mtime:
-                            deep_mtime = cagg.deep_mtime_ns
-                    else:
-                        csize = _stat_disk_size(cst)
-                        capp = int(cst.st_size)
-                        cmtime = cst.st_mtime_ns
-                        cftype = mode_to_ftype(cst.st_mode)
-                        cagg = _Agg(csize, capp, 0, 0, cmtime)
-                        try:
-                            self._insert_entry(
-                                parent_id=dir_id,
-                                root_id=root_id,
-                                name=cname,
-                                path=cpath,
-                                is_dir=0,
-                                ftype=cftype,
-                                st=cst,
-                                size=csize,
-                                apparent_size=capp,
-                                agg=cagg,
-                            )
-                        except (UnicodeError, sqlite3.Error) as exc:
-                            stats.errors += 1
-                            self._log_warn(f"{_safe_display_path(cpath)}: {exc} (skipped)")
-                            continue
-                        stats.added += 1
-                        total_size += csize
-                        total_app += capp
-                        file_count += 1
-                        if cmtime > deep_mtime:
-                            deep_mtime = cmtime
+                    total_size += cagg.total_size
+                    total_app += cagg.total_apparent_size
+                    file_count += cagg.file_count
+                    dir_count += 1 + cagg.dir_count
+                    if cagg.deep_mtime_ns > deep_mtime:
+                        deep_mtime = cagg.deep_mtime_ns
+                else:
+                    seen_files.add(cname)
+                    if cname in db_child_dirs:
+                        # Type flipped from directory to non-directory; delete old dir subtree.
+                        stats.deleted += self.db.delete_subtree(db_child_dirs.pop(cname)[0])
+                        any_child_changed = True
 
-        # Remove entries that disappeared or became excluded/pruned
-        for cname, old_child in db_children.items():
-            if cname not in seen_names:
-                stats.deleted += self.db.delete_subtree(old_child[0])
+                    csize = _stat_disk_size(cst)
+                    capp = int(cst.st_size)
+                    cmtime = cst.st_mtime_ns
+                    rec = FileRecord(
+                        cname, mode_to_ftype(cst.st_mode), cst.st_mode, cst.st_uid, cst.st_gid,
+                        cst.st_dev, cst.st_ino, cst.st_nlink, csize, capp, cmtime, cst.st_ctime_ns,
+                    )
+                    new_file_records.append(rec)
+
+                    old_f = old_files.get(cname)
+                    if old_f is None:
+                        stats.added += 1
+                        files_changed = True
+                        file_names_changed = True
+                        any_child_changed = True
+                    elif self.full_rescan or rec != old_f:
+                        stats.updated += 1
+                        files_changed = True
+                        any_child_changed = True
+                    else:
+                        stats.files_unchanged += 1
+
+                    df_size += csize
+                    df_app += capp
+                    df_cnt += 1
+                    if cmtime > df_mtime:
+                        df_mtime = cmtime
+                    total_size += csize
+                    total_app += capp
+                    file_count += 1
+                    if cmtime > deep_mtime:
+                        deep_mtime = cmtime
+
+        # Remove disappeared/excluded child directories
+        for cname, old_dir in db_child_dirs.items():
+            if cname not in seen_dirs:
+                stats.deleted += self.db.delete_subtree(old_dir[0])
+                any_child_changed = True
+
+        # Account for disappeared/excluded direct files
+        for cname in old_files:
+            if cname not in seen_files:
+                stats.deleted += 1
+                files_changed = True
+                file_names_changed = True
                 any_child_changed = True
 
         new_agg = _Agg(total_size, total_app, file_count, dir_count, deep_mtime)
         agg_changed = new_agg.as_tuple() != old_agg.as_tuple()
 
-        if own_changed or agg_changed:
-            self._update_entry_row(dir_id, FTYPE_DIR, st, own_size, own_app, new_agg)
+        # Re-pack files_blob if files changed OR if the directory delta seed changed.
+        seed_changed = (
+            st.st_uid != existing_row[4]
+            or st.st_gid != existing_row[5]
+            or st.st_dev != existing_row[6]
+            or own_mtime != existing_row[11]
+        )
+        need_repack = files_changed or (seed_changed and bool(new_file_records))
+
+        if own_changed or agg_changed or need_repack:
+            new_blob = old_files_blob
+            if need_repack:
+                new_blob = pack_files_blob(
+                    st.st_uid, st.st_gid, st.st_dev, own_mtime, new_file_records
+                )
+            self._update_dir_row(
+                dir_id,
+                st,
+                own_size,
+                own_app,
+                new_agg,
+                direct_stats=(df_size, df_app, df_cnt, df_mtime) if need_repack else None,
+                files_blob_update=(need_repack, new_blob),
+            )
+            if file_names_changed:
+                try:
+                    self.db.fts_update(dir_id, dir_path, old_files_blob, dir_path, new_blob)
+                except (UnicodeError, sqlite3.Error) as exc:
+                    stats.errors += 1
+                    self._log_warn(f"{_safe_display_path(dir_path)}: FTS update error: {exc}")
             if own_changed:
                 stats.updated += 1
             return new_agg, True

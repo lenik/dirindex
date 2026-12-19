@@ -82,7 +82,7 @@ class DbAndIndexerTests(unittest.TestCase):
             self.assertGreater(root_entry.total_size, 0)
 
             # FTS5 integrity check passes
-            db.conn.execute("INSERT INTO entries_fts(entries_fts) VALUES('integrity-check')")
+            db.conn.execute("INSERT INTO dirs_fts(dirs_fts) VALUES('integrity-check')")
 
     def test_incremental_update_add_modify_delete(self) -> None:
         with DirIndexDB(self.db_path) as db:
@@ -142,7 +142,7 @@ class DbAndIndexerTests(unittest.TestCase):
             self.assertTrue(flipped.is_dir)
             self.assertEqual(flipped.file_count, 1)
 
-            db.conn.execute("INSERT INTO entries_fts(entries_fts) VALUES('integrity-check')")
+            db.conn.execute("INSERT INTO dirs_fts(dirs_fts) VALUES('integrity-check')")
 
     def test_fast_mtime_skip_mode(self) -> None:
         with DirIndexDB(self.db_path) as db:
@@ -198,7 +198,7 @@ class DbAndIndexerTests(unittest.TestCase):
             self.assertGreater(deleted, 0)
             self.assertEqual(len(db.get_roots()), 0)
             db.optimize_and_vacuum()
-            db.conn.execute("INSERT INTO entries_fts(entries_fts) VALUES('integrity-check')")
+            db.conn.execute("INSERT INTO dirs_fts(dirs_fts) VALUES('integrity-check')")
 
     def test_adopt_descendant_root_preserves_entries_without_deleting(self) -> None:
         with DirIndexDB(self.db_path) as db:
@@ -231,7 +231,7 @@ class DbAndIndexerTests(unittest.TestCase):
             self.assertEqual(root_entry.dir_count, 3)
             self.assertEqual(root_entry.deep_mtime_ns, self.t_new * 1_000_000_000)
 
-            db.conn.execute("INSERT INTO entries_fts(entries_fts) VALUES('integrity-check')")
+            db.conn.execute("INSERT INTO dirs_fts(dirs_fts) VALUES('integrity-check')")
 
 
 if __name__ == "__main__":

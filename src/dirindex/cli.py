@@ -13,7 +13,7 @@ from typing import Optional, Sequence, TextIO
 from . import __version__
 from .cli_update import cmd_update as _cmd_update_impl, update_lock as _update_lock
 from .config import load_config, run_config_cmd
-from .db import DirIndexDB, resolve_db_path
+from .db import DirIndexDB, LegacySchemaError, resolve_db_path
 from .du import run_du
 from .formatters import parse_size_spec
 from .i18n import _, init_i18n
@@ -175,6 +175,9 @@ def _open_ro_db(explicit_db: Optional[str], prog: str, *, config_path: Optional[
             f"Run 'dirindex update <DIR>' to create the index first.",
             file=sys.stderr,
         )
+        return None
+    except LegacySchemaError as exc:
+        print(f"{prog}: {exc}", file=sys.stderr)
         return None
     except OSError as exc:
         print(f"{prog}: cannot open database {db_path}: {exc}", file=sys.stderr)

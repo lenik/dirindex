@@ -45,16 +45,28 @@ class LocateTests(unittest.TestCase):
 
     def test_fts5_trigram_query_plan_used(self) -> None:
         expr = build_fts_query(["HelloWorld"], basename=True)
-        self.assertEqual(expr, 'name:"HelloWorld"')
+        self.assertEqual(
+            expr,
+            '"Hel" "ell" "llo" "loW" "oWo" "Wor" "orl" "rld"',
+        )
 
         with DirIndexDB(self.db_path, read_only=True) as db:
             plan = db.conn.execute(
-                "EXPLAIN QUERY PLAN SELECT e.id FROM entries e "
-                "JOIN entries_fts f ON f.rowid = e.id WHERE entries_fts MATCH ?",
+                "EXPLAIN QUERY PLAN SELECT d.id FROM dirs d "
+                "JOIN dirs_fts f ON f.rowid = d.id WHERE dirs_fts MATCH ?",
                 (expr,),
             ).fetchall()
             plan_text = " ".join(str(row) for row in plan)
             self.assertIn("VIRTUAL TABLE INDEX", plan_text)
+
+    def test_slash_spanning_path_queries(self) -> None:
+        with DirIndexDB(self.db_path, read_only=True) as db:
+            res = [e.name for e in locate_entries(db, ["src/HelloWorld.py"])]
+            self.assertEqual(res, ["HelloWorld.py"])
+            res2 = [e.name for e in locate_entries(db, ["docs/报告2026"])]
+            self.assertEqual(res2, ["报告2026.pdf"])
+            res3 = [e.name for e in locate_entries(db, ["src/a.c"])]
+            self.assertEqual(res3, ["a.c"])
 
     def test_substring_case_sensitive_and_insensitive(self) -> None:
         with DirIndexDB(self.db_path, read_only=True) as db:

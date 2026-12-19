@@ -139,13 +139,31 @@ int main(int argc, char **argv) {
 #endif
 
     const char *script = DIRINDEX_UPDATE_ENTRY;
-    if (!is_setuid && access(script, R_OK) != 0) {
 #ifdef DIRINDEX_DEV_ENTRY
-        if (access(DIRINDEX_DEV_ENTRY, R_OK) == 0) {
-            script = DIRINDEX_DEV_ENTRY;
+    if (!is_setuid && access(DIRINDEX_DEV_ENTRY, R_OK) == 0) {
+        int prefer_dev = (access(script, R_OK) != 0);
+#ifndef _WIN32
+        if (!prefer_dev) {
+            char exe_path[4096];
+            ssize_t len = readlink("/proc/self/exe", exe_path, sizeof(exe_path) - 1);
+            if (len > 0) {
+                exe_path[len] = '\0';
+                char *slash = strrchr(exe_path, '/');
+                if (slash != NULL) {
+                    size_t dir_len = (size_t)(slash - exe_path);
+                    if (strncmp(DIRINDEX_DEV_ENTRY, exe_path, dir_len) == 0 &&
+                        DIRINDEX_DEV_ENTRY[dir_len] == '/') {
+                        prefer_dev = 1;
+                    }
+                }
+            }
         }
 #endif
+        if (prefer_dev) {
+            script = DIRINDEX_DEV_ENTRY;
+        }
     }
+#endif
 
     if (access(script, R_OK) != 0) {
         fprintf(stderr, "dirindex-update: cannot access %s: %s\n", script, strerror(errno));

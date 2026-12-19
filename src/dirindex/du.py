@@ -145,7 +145,11 @@ def run_du(
         else:
             fetch_depth = effective_depth
 
-        subtree = db.get_subtree_entries(entry, max_depth=fetch_depth)
+        subtree = db.get_subtree_entries(
+            entry,
+            max_depth=fetch_depth,
+            dirs_only=(not show_all and not separate_dirs),
+        )
         children_map: Dict[int, List[Entry]] = {}
         for item, _d in subtree:
             if item.parent_id is not None:

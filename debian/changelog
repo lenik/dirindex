@@ -1,3 +1,16 @@
+dirindex (0.3.0) unstable; urgency=medium
+
+  * Compact SQLite schema v2: store per-directory files in delta-varint
+    + zlib BLOBs (dirs.files_blob) and switch to directory-level
+    detail=none, columnsize=0 FTS5 trigram index (~25-30x smaller DB)
+  * Auto-upgrade legacy schema v1 databases to v2 on write and raise
+    LegacySchemaError with rebuild hint on read-only open
+  * Prefer local build-dir dirindex-update.py when running non-setuid
+    ./build/dirindex-update; optimize dirindex du with dirs_only fast
+    path
+
+ -- Lenik (谢继雷) <lenik@bodz.net>  Sun, 20 Dec 2026 01:30:14 +0800
+
 dirindex (0.2.0) unstable; urgency=medium
 
   * Handle invalid UTF-8 (surrogateescape) filenames during indexing

@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Lenik <dirindex@bodz.net>
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""Low-level SQLite row operations and descendant-root adoption helpers for DirectoryIndexer."""
+"""Low-level SQLite v2 directory operations and descendant-root adoption helpers."""
 
 from __future__ import annotations
 
@@ -12,8 +12,9 @@ import stat
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence, Set, Tuple
 
+from .blob import FileRecord, pack_files_blob
 from .config import is_cachedir_tag_dir
-from .db import FTYPE_DIR, mode_to_ftype
+from .db import mode_to_ftype
 from .formatters import join_child_path
 
 
@@ -79,23 +80,25 @@ def _stat_disk_size(st: os.stat_result) -> int:
 
 
 class IndexerSqlMixin:
-    """Mixin providing SQL row fetches, updates, rollups, and root adoption."""
+    """Mixin providing SQLite v2 directory row fetches, updates, rollups, and root adoption."""
 
-    # Raw row layout:
-    # 0:id, 1:parent_id, 2:name, 3:is_dir, 4:ftype, 5:mode, 6:uid, 7:gid,
-    # 8:dev, 9:ino, 10:nlink, 11:size, 12:apparent_size, 13:mtime_ns, 14:ctime_ns,
-    # 15:total_size, 16:total_apparent_size, 17:file_count, 18:dir_count, 19:deep_mtime_ns
+    # Raw dir row layout (lightweight; omits files_blob so preload cache stays compact):
+    # 0:id, 1:parent_id, 2:name, 3:mode, 4:uid, 5:gid, 6:dev, 7:ino, 8:nlink,
+    # 9:size, 10:apparent_size, 11:mtime_ns, 12:ctime_ns,
+    # 13:total_size, 14:total_apparent_size, 15:file_count, 16:dir_count, 17:deep_mtime_ns,
+    # 18:direct_file_count
     _RAW_COLS = (
-        "id, parent_id, name, is_dir, ftype, mode, uid, gid, "
-        "dev, ino, nlink, size, apparent_size, mtime_ns, ctime_ns, "
-        "total_size, total_apparent_size, file_count, dir_count, deep_mtime_ns"
+        "id, parent_id, name, mode, uid, gid, dev, ino, nlink, "
+        "size, apparent_size, mtime_ns, ctime_ns, "
+        "total_size, total_apparent_size, file_count, dir_count, deep_mtime_ns, "
+        "direct_file_count"
     )
 
     def _rollup_ancestors(self, parent_id: Optional[int]) -> None:
         cur_id = parent_id
         while cur_id is not None:
             row = self.conn.execute(
-                "SELECT parent_id, size, apparent_size, mtime_ns FROM entries WHERE id = ?",
+                "SELECT parent_id, size, apparent_size, mtime_ns FROM dirs WHERE id = ?",
                 (cur_id,),
             ).fetchone()
             if row is None:
@@ -104,7 +107,7 @@ class IndexerSqlMixin:
             agg = self._recompute_dir_agg_sql(cur_id, own_size, own_app, own_mtime)
             self.conn.execute(
                 """
-                UPDATE entries
+                UPDATE dirs
                 SET total_size = ?, total_apparent_size = ?,
                     file_count = ?, dir_count = ?, deep_mtime_ns = ?
                 WHERE id = ?
@@ -120,19 +123,25 @@ class IndexerSqlMixin:
             )
             cur_id = next_parent
 
-    def _fetch_entry_raw(self, entry_id: int) -> Optional[Tuple]:
+    def _fetch_dir_raw(self, dir_id: int) -> Optional[Tuple]:
         return self.conn.execute(
-            f"SELECT {self._RAW_COLS} FROM entries WHERE id = ?", (entry_id,)
+            f"SELECT {self._RAW_COLS} FROM dirs WHERE id = ?", (dir_id,)
         ).fetchone()
 
-    def _fetch_entry_by_path_raw(self, path: str) -> Optional[Tuple]:
+    def _fetch_dir_by_path_raw(self, path: str) -> Optional[Tuple]:
         return self.conn.execute(
-            f"SELECT {self._RAW_COLS} FROM entries WHERE path = ?", (path,)
+            f"SELECT {self._RAW_COLS} FROM dirs WHERE path = ?", (path,)
         ).fetchone()
 
-    def _fetch_children_raw(self, parent_id: int) -> Dict[str, Tuple]:
+    def _fetch_dir_files_blob(self, dir_id: int) -> Optional[bytes]:
+        row = self.conn.execute(
+            "SELECT files_blob FROM dirs WHERE id = ?", (dir_id,)
+        ).fetchone()
+        return row[0] if row else None
+
+    def _fetch_child_dirs_map(self, parent_id: int) -> Dict[str, Tuple]:
         rows = self.conn.execute(
-            f"SELECT {self._RAW_COLS} FROM entries WHERE parent_id = ?", (parent_id,)
+            f"SELECT {self._RAW_COLS} FROM dirs WHERE parent_id = ?", (parent_id,)
         ).fetchall()
         return {r[2]: r for r in rows}
 
@@ -167,32 +176,24 @@ class IndexerSqlMixin:
             own_app = int(st.st_size)
             cur_e = self.conn.execute(
                 """
-                INSERT INTO entries (
-                    parent_id, root_id, name, path, is_dir, ftype,
+                INSERT INTO dirs (
+                    parent_id, root_id, name, path,
                     mode, uid, gid, dev, ino, nlink,
                     size, apparent_size, mtime_ns, ctime_ns,
-                    total_size, total_apparent_size, file_count, dir_count, deep_mtime_ns
-                ) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, 0, 0, 0)
+                    total_size, total_apparent_size, file_count, dir_count, deep_mtime_ns,
+                    direct_file_size, direct_file_apparent, direct_file_count, direct_file_mtime_ns,
+                    files_blob
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, 0, 0, 0, 0, 0, 0, 0, NULL)
                 """,
                 (
-                    parent_id,
-                    new_root_id,
-                    dname,
-                    dpath,
-                    FTYPE_DIR,
-                    st.st_mode,
-                    st.st_uid,
-                    st.st_gid,
-                    st.st_dev,
-                    st.st_ino,
-                    st.st_nlink,
-                    own_size,
-                    own_app,
-                    own_size,
-                    own_app,
+                    parent_id, new_root_id, dname, dpath,
+                    st.st_mode, st.st_uid, st.st_gid, st.st_dev, st.st_ino, st.st_nlink,
+                    own_size, own_app, own_size, own_app,
                 ),
             )
-            return int(cur_e.lastrowid)
+            eid = int(cur_e.lastrowid)
+            self.db.fts_insert(eid, dpath, None)
+            return eid
 
         root_entry_id = _insert_placeholder_dir(None, root_path, root_st)
         self.conn.execute(
@@ -205,7 +206,7 @@ class IndexerSqlMixin:
             if target_dir in path_to_id:
                 return path_to_id[target_dir]
             existing_row = self.conn.execute(
-                "SELECT id FROM entries WHERE path = ?", (target_dir,)
+                "SELECT id FROM dirs WHERE path = ?", (target_dir,)
             ).fetchone()
             if existing_row is not None:
                 path_to_id[target_dir] = int(existing_row[0])
@@ -224,11 +225,11 @@ class IndexerSqlMixin:
             parent_dir = os.path.dirname(cr.path)
             parent_id = _ensure_chain(parent_dir)
             self.conn.execute(
-                "UPDATE entries SET root_id = ? WHERE root_id = ?",
+                "UPDATE dirs SET root_id = ? WHERE root_id = ?",
                 (new_root_id, cr.id),
             )
             self.conn.execute(
-                "UPDATE entries SET parent_id = ? WHERE id = ?",
+                "UPDATE dirs SET parent_id = ? WHERE id = ?",
                 (parent_id, cr.entry_id),
             )
             self.conn.execute("DELETE FROM roots WHERE id = ?", (cr.id,))
@@ -240,7 +241,7 @@ class IndexerSqlMixin:
         """Load all directory rows for a root in one sequential scan for fast mtime-skip."""
         cache: Dict[int, List[Tuple]] = {}
         cur = self.conn.execute(
-            f"SELECT {self._RAW_COLS} FROM entries WHERE root_id = ? AND is_dir = 1",
+            f"SELECT {self._RAW_COLS} FROM dirs WHERE root_id = ?",
             (root_id,),
         )
         for row in cur:
@@ -253,42 +254,50 @@ class IndexerSqlMixin:
         if self._dir_children_cache is not None:
             return self._dir_children_cache.get(parent_id, [])
         return self.conn.execute(
-            f"SELECT {self._RAW_COLS} FROM entries WHERE parent_id = ? AND is_dir = 1",
+            f"SELECT {self._RAW_COLS} FROM dirs WHERE parent_id = ?",
             (parent_id,),
         ).fetchall()
 
     def _recompute_dir_agg_sql(
         self, dir_id: int, own_size: int, own_app: int, own_mtime: int
     ) -> _Agg:
-        row = self.conn.execute(
+        df = self.conn.execute(
+            """
+            SELECT direct_file_size, direct_file_apparent,
+                   direct_file_count, direct_file_mtime_ns
+            FROM dirs WHERE id = ?
+            """,
+            (dir_id,),
+        ).fetchone()
+        df_size, df_app, df_cnt, df_mtime = df if df else (0, 0, 0, 0)
+
+        sub = self.conn.execute(
             """
             SELECT COALESCE(SUM(total_size), 0),
                    COALESCE(SUM(total_apparent_size), 0),
-                   COALESCE(SUM(CASE WHEN is_dir = 0 THEN 1 ELSE file_count END), 0),
-                   COALESCE(SUM(CASE WHEN is_dir = 1 THEN 1 + dir_count ELSE 0 END), 0),
+                   COALESCE(SUM(file_count), 0),
+                   COALESCE(SUM(1 + dir_count), 0),
                    COALESCE(MAX(deep_mtime_ns), 0)
-            FROM entries
+            FROM dirs
             WHERE parent_id = ?
             """,
             (dir_id,),
         ).fetchone()
         return _Agg(
-            total_size=own_size + row[0],
-            total_apparent_size=own_app + row[1],
-            file_count=row[2],
-            dir_count=row[3],
-            deep_mtime_ns=max(own_mtime, row[4]),
+            total_size=own_size + df_size + sub[0],
+            total_apparent_size=own_app + df_app + sub[1],
+            file_count=df_cnt + sub[2],
+            dir_count=sub[3],
+            deep_mtime_ns=max(own_mtime, df_mtime, sub[4]),
         )
 
-    def _insert_entry(
+    def _insert_dir_row(
         self,
         *,
         parent_id: Optional[int],
         root_id: int,
         name: str,
         path: str,
-        is_dir: int,
-        ftype: int,
         st: os.stat_result,
         size: int,
         apparent_size: int,
@@ -296,77 +305,70 @@ class IndexerSqlMixin:
     ) -> int:
         cur = self.conn.execute(
             """
-            INSERT INTO entries (
-                parent_id, root_id, name, path, is_dir, ftype,
+            INSERT INTO dirs (
+                parent_id, root_id, name, path,
                 mode, uid, gid, dev, ino, nlink,
                 size, apparent_size, mtime_ns, ctime_ns,
-                total_size, total_apparent_size, file_count, dir_count, deep_mtime_ns
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                total_size, total_apparent_size, file_count, dir_count, deep_mtime_ns,
+                direct_file_size, direct_file_apparent, direct_file_count, direct_file_mtime_ns,
+                files_blob
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 0, NULL)
             """,
             (
-                parent_id,
-                root_id,
-                name,
-                path,
-                is_dir,
-                ftype,
-                st.st_mode,
-                st.st_uid,
-                st.st_gid,
-                st.st_dev,
-                st.st_ino,
-                st.st_nlink,
-                size,
-                apparent_size,
-                st.st_mtime_ns,
-                st.st_ctime_ns,
-                agg.total_size,
-                agg.total_apparent_size,
-                agg.file_count,
-                agg.dir_count,
-                agg.deep_mtime_ns,
+                parent_id, root_id, name, path,
+                st.st_mode, st.st_uid, st.st_gid, st.st_dev, st.st_ino, st.st_nlink,
+                size, apparent_size, st.st_mtime_ns, st.st_ctime_ns,
+                agg.total_size, agg.total_apparent_size, agg.file_count,
+                agg.dir_count, agg.deep_mtime_ns,
             ),
         )
         return int(cur.lastrowid)
 
-    def _update_entry_row(
+    def _update_dir_row(
         self,
-        entry_id: int,
-        ftype: int,
+        dir_id: int,
         st: os.stat_result,
         size: int,
         apparent_size: int,
         agg: _Agg,
+        *,
+        direct_stats: Optional[Tuple[int, int, int, int]] = None,
+        files_blob_update: Tuple[bool, Optional[bytes]] = (False, None),
     ) -> None:
-        self.conn.execute(
-            """
-            UPDATE entries
-            SET ftype = ?, mode = ?, uid = ?, gid = ?, dev = ?, ino = ?, nlink = ?,
-                size = ?, apparent_size = ?, mtime_ns = ?, ctime_ns = ?,
-                total_size = ?, total_apparent_size = ?,
-                file_count = ?, dir_count = ?, deep_mtime_ns = ?
-            WHERE id = ?
-            """,
-            (
-                ftype,
-                st.st_mode,
-                st.st_uid,
-                st.st_gid,
-                st.st_dev,
-                st.st_ino,
-                st.st_nlink,
-                size,
-                apparent_size,
-                st.st_mtime_ns,
-                st.st_ctime_ns,
-                agg.total_size,
-                agg.total_apparent_size,
-                agg.file_count,
-                agg.dir_count,
-                agg.deep_mtime_ns,
-                entry_id,
-            ),
+        update_blob, new_blob = files_blob_update
+        common = (
+            st.st_mode, st.st_uid, st.st_gid, st.st_dev, st.st_ino, st.st_nlink,
+            size, apparent_size, st.st_mtime_ns, st.st_ctime_ns,
+            agg.total_size, agg.total_apparent_size, agg.file_count,
+            agg.dir_count, agg.deep_mtime_ns,
         )
+        if direct_stats is not None and update_blob:
+            self.conn.execute(
+                """
+                UPDATE dirs
+                SET mode = ?, uid = ?, gid = ?, dev = ?, ino = ?, nlink = ?,
+                    size = ?, apparent_size = ?, mtime_ns = ?, ctime_ns = ?,
+                    total_size = ?, total_apparent_size = ?,
+                    file_count = ?, dir_count = ?, deep_mtime_ns = ?,
+                    direct_file_size = ?, direct_file_apparent = ?,
+                    direct_file_count = ?, direct_file_mtime_ns = ?,
+                    files_blob = ?
+                WHERE id = ?
+                """,
+                common + (*direct_stats, new_blob, dir_id),
+            )
+        else:
+            self.conn.execute(
+                """
+                UPDATE dirs
+                SET mode = ?, uid = ?, gid = ?, dev = ?, ino = ?, nlink = ?,
+                    size = ?, apparent_size = ?, mtime_ns = ?, ctime_ns = ?,
+                    total_size = ?, total_apparent_size = ?,
+                    file_count = ?, dir_count = ?, deep_mtime_ns = ?
+                WHERE id = ?
+                """,
+                common + (dir_id,),
+            )
 
     def _index_new_dir(
         self,
@@ -385,13 +387,11 @@ class IndexerSqlMixin:
         own_mtime = st.st_mtime_ns
 
         placeholder = _Agg(own_size, own_app, 0, 0, own_mtime)
-        dir_id = self._insert_entry(
+        dir_id = self._insert_dir_row(
             parent_id=parent_id,
             root_id=root_id,
             name=name,
             path=dir_path,
-            is_dir=1,
-            ftype=FTYPE_DIR,
             st=st,
             size=own_size,
             apparent_size=own_app,
@@ -408,14 +408,20 @@ class IndexerSqlMixin:
         dir_count = 0
         deep_mtime = own_mtime
 
+        df_size = 0
+        df_app = 0
+        df_cnt = 0
+        df_mtime = 0
+
         try:
             it = os.scandir(dir_path)
         except OSError as exc:
             stats.errors += 1
             self._log_warn(f"{dir_path}: {exc}")
+            self.db.fts_insert(dir_id, dir_path, None)
             return dir_id, placeholder
 
-        file_batch: List[Tuple] = []
+        file_records: List[FileRecord] = []
         with it:
             for dent in it:
                 cname = dent.name
@@ -462,69 +468,73 @@ class IndexerSqlMixin:
                     capp = int(cst.st_size)
                     cmtime = cst.st_mtime_ns
                     cftype = mode_to_ftype(cst.st_mode)
-                    file_batch.append(
-                        (
-                            dir_id,
-                            root_id,
-                            cname,
-                            cpath,
-                            0,
-                            cftype,
-                            cst.st_mode,
-                            cst.st_uid,
-                            cst.st_gid,
-                            cst.st_dev,
-                            cst.st_ino,
-                            cst.st_nlink,
-                            csize,
-                            capp,
-                            cmtime,
-                            cst.st_ctime_ns,
-                            csize,
-                            capp,
-                            0,
-                            0,
-                            cmtime,
+                    file_records.append(
+                        FileRecord(
+                            name=cname,
+                            ftype=cftype,
+                            mode=cst.st_mode,
+                            uid=cst.st_uid,
+                            gid=cst.st_gid,
+                            dev=cst.st_dev,
+                            ino=cst.st_ino,
+                            nlink=cst.st_nlink,
+                            size=csize,
+                            apparent_size=capp,
+                            mtime_ns=cmtime,
+                            ctime_ns=cst.st_ctime_ns,
                         )
                     )
                     stats.added += 1
+                    df_size += csize
+                    df_app += capp
+                    df_cnt += 1
+                    if cmtime > df_mtime:
+                        df_mtime = cmtime
                     total_size += csize
                     total_app += capp
                     file_count += 1
                     if cmtime > deep_mtime:
                         deep_mtime = cmtime
 
-        if file_batch:
-            insert_sql = """
-                INSERT INTO entries (
-                    parent_id, root_id, name, path, is_dir, ftype,
-                    mode, uid, gid, dev, ino, nlink,
-                    size, apparent_size, mtime_ns, ctime_ns,
-                    total_size, total_apparent_size, file_count, dir_count, deep_mtime_ns
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """
+        files_blob: Optional[bytes] = None
+        if file_records:
             try:
-                self.conn.executemany(insert_sql, file_batch)
-            except (UnicodeError, sqlite3.Error):
-                # Fall back to per-row insertion so one bad entry logs its exact path and continues.
-                for row in file_batch:
+                files_blob = pack_files_blob(
+                    st.st_uid, st.st_gid, st.st_dev, own_mtime, file_records
+                )
+            except (UnicodeError, ValueError) as exc:
+                # Filter out any offending file record individually and continue
+                clean_records: List[FileRecord] = []
+                for rec in file_records:
                     try:
-                        self.conn.execute(insert_sql, row)
-                    except (UnicodeError, sqlite3.Error) as exc:
+                        rec.name.encode("utf-8")
+                        clean_records.append(rec)
+                    except UnicodeError:
                         stats.errors += 1
                         stats.added = max(0, stats.added - 1)
-                        total_size -= row[12]
-                        total_app -= row[13]
+                        df_size -= rec.size
+                        df_app -= rec.apparent_size
+                        df_cnt = max(0, df_cnt - 1)
+                        total_size -= rec.size
+                        total_app -= rec.apparent_size
                         file_count = max(0, file_count - 1)
-                        self._log_warn(f"{_safe_display_path(row[3])}: {exc} (skipped)")
+                        self._log_warn(
+                            f"{_safe_display_path(join_child_path(dir_path, rec.name))}: {exc} (skipped)"
+                        )
+                files_blob = pack_files_blob(
+                    st.st_uid, st.st_gid, st.st_dev, own_mtime, clean_records
+                )
 
         agg = _Agg(total_size, total_app, file_count, dir_count, deep_mtime)
-        if agg.as_tuple() != placeholder.as_tuple():
+        if agg.as_tuple() != placeholder.as_tuple() or files_blob is not None:
             self.conn.execute(
                 """
-                UPDATE entries
+                UPDATE dirs
                 SET total_size = ?, total_apparent_size = ?,
-                    file_count = ?, dir_count = ?, deep_mtime_ns = ?
+                    file_count = ?, dir_count = ?, deep_mtime_ns = ?,
+                    direct_file_size = ?, direct_file_apparent = ?,
+                    direct_file_count = ?, direct_file_mtime_ns = ?,
+                    files_blob = ?
                 WHERE id = ?
                 """,
                 (
@@ -533,7 +543,17 @@ class IndexerSqlMixin:
                     agg.file_count,
                     agg.dir_count,
                     agg.deep_mtime_ns,
+                    df_size,
+                    df_app,
+                    df_cnt,
+                    df_mtime,
+                    files_blob,
                     dir_id,
                 ),
             )
+        try:
+            self.db.fts_insert(dir_id, dir_path, files_blob)
+        except (UnicodeError, sqlite3.Error) as exc:
+            stats.errors += 1
+            self._log_warn(f"{_safe_display_path(dir_path)}: FTS index error: {exc}")
         return dir_id, agg

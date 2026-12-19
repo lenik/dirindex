@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Lenik <dirindex@bodz.net>
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""plocate-style file search backed by SQLite FTS5 trigram index."""
+"""plocate-style file search backed by directory-level SQLite FTS5 trigram index."""
 
 from __future__ import annotations
 
@@ -9,9 +9,18 @@ import fnmatch
 import os
 import re
 import sys
-from typing import Iterator, List, Optional, Sequence, TextIO, Tuple
+from typing import Iterator, List, Optional, Sequence, TextIO
 
-from .db import DirIndexDB, Entry, FTYPE_DIR, FTYPE_REG, FTYPE_SYMLINK, _ENTRY_COLS_E, _row_to_entry
+from .db import (
+    DirIndexDB,
+    Entry,
+    FTYPE_DIR,
+    FTYPE_REG,
+    FTYPE_SYMLINK,
+    _DIR_COLS_D_WITH_BLOB,
+    _dir_row_to_entry,
+    unpack_dir_file_entries,
+)
 from .formatters import format_mtime_ns, format_size, normalize_path
 
 _GLOB_CHARS = set("*?[")
@@ -38,7 +47,6 @@ def extract_glob_literals(pattern: str) -> List[str]:
             if len(buf) >= 3:
                 literals.append("".join(buf))
             buf.clear()
-            # Advance past closing ']'
             j = i + 1
             if j < n and pattern[j] in ("!", "^"):
                 j += 1
@@ -58,9 +66,8 @@ def extract_glob_literals(pattern: str) -> List[str]:
 def extract_regex_literals(pattern: str) -> List[str]:
     """Conservatively extract required literal runs (>= 3 chars) from a regex.
 
-    Returns an empty list if top-level alternation is present so we never miss matches.
+    Returns an empty list if alternation is present so we never miss matches.
     """
-    # Bail out on top-level alternation '|' (conservatively, any unescaped '|')
     i = 0
     n = len(pattern)
     while i < n:
@@ -83,9 +90,7 @@ def extract_regex_literals(pattern: str) -> List[str]:
         if ch == "\\":
             if i + 1 < n:
                 nxt = pattern[i + 1]
-                # Escaped literal punctuation (not character class shorthands like \d, \w, \s, \b)
                 if nxt not in "dDsSwWbBAZz0123456789" and depth == 0:
-                    # Check if quantified with *, ?, {0,...}
                     if i + 2 < n and pattern[i + 2] in _QUANT:
                         if len(buf) >= 3:
                             literals.append("".join(buf))
@@ -145,7 +150,6 @@ def extract_regex_literals(pattern: str) -> List[str]:
                 i += 1
             continue
 
-        # Ordinary character at depth 0: check if next char makes it optional (*, ?, {0,...})
         if i + 1 < n and pattern[i + 1] in _QUANT:
             if len(buf) >= 3:
                 literals.append("".join(buf))
@@ -161,14 +165,31 @@ def extract_regex_literals(pattern: str) -> List[str]:
     return literals
 
 
+def _literal_to_trigrams(lit: str) -> List[str]:
+    """Split a literal on '/' and '\\n' and return all 3-char trigrams of each part.
+
+    Splitting on '/' guarantees zero false negatives against directory-grouped FTS5
+    documents (`dir_path + '\\n' + file_names`) where the last '/' between parent
+    directory and filename is represented as a newline separator.
+    """
+    out: List[str] = []
+    for part in lit.replace("\n", "/").split("/"):
+        plen = len(part)
+        if plen < 3:
+            continue
+        for i in range(plen - 2):
+            out.append(part[i : i + 3])
+    return out
+
+
 def build_fts_query(
     patterns: Sequence[str],
     *,
     basename: bool = False,
     regex: bool = False,
 ) -> Optional[str]:
-    """Build an FTS5 trigram MATCH expression for the given patterns, or None if not indexable."""
-    col = "name" if basename else "path"
+    """Build a `detail=none`-compatible FTS5 trigram AND expression, or None if not indexable."""
+    del basename  # dirs_fts has a single column `txt` containing dir_path + child filenames
     terms: List[str] = []
     seen = set()
 
@@ -181,12 +202,13 @@ def build_fts_query(
             lits = [pat] if len(pat) >= 3 else []
 
         for lit in lits:
-            key = lit.lower()
-            if key in seen:
-                continue
-            seen.add(key)
-            escaped = lit.replace('"', '""')
-            terms.append(f'{col}:"{escaped}"')
+            for tri in _literal_to_trigrams(lit):
+                key = tri.lower()
+                if key in seen:
+                    continue
+                seen.add(key)
+                escaped = tri.replace('"', '""')
+                terms.append(f'"{escaped}"')
 
     if not terms:
         return None
@@ -221,64 +243,85 @@ def locate_entries(
     file_type: Optional[str] = None,
     prefix: Optional[str] = None,
 ) -> Iterator[Entry]:
-    """Yield matching Entry objects, using FTS5 trigram index whenever possible."""
+    """Yield matching Entry objects using the directory-level FTS5 trigram index."""
     if not patterns:
         return
 
     matchers = [_compile_matcher(p, ignore_case=ignore_case, regex=regex) for p in patterns]
     fts_expr = build_fts_query(patterns, basename=basename, regex=regex)
 
-    where: List[str] = []
-    params: List[object] = []
-
+    ft: Optional[int] = None
     if file_type:
-        tmap = {"f": FTYPE_REG, "file": FTYPE_REG, "d": FTYPE_DIR, "dir": FTYPE_DIR, "l": FTYPE_SYMLINK, "symlink": FTYPE_SYMLINK}
+        tmap = {
+            "f": FTYPE_REG,
+            "file": FTYPE_REG,
+            "d": FTYPE_DIR,
+            "dir": FTYPE_DIR,
+            "l": FTYPE_SYMLINK,
+            "symlink": FTYPE_SYMLINK,
+        }
         ft = tmap.get(file_type.lower())
         if ft is None:
             raise ValueError(f"Unknown file type filter: {file_type!r} (expected f, d, or l)")
-        where.append("e.ftype = ?")
-        params.append(ft)
 
-    norm_prefix: Optional[str] = None
+    where: List[str] = []
+    params: List[object] = []
+
     if prefix:
         norm_prefix = normalize_path(prefix)
         if norm_prefix != "/":
-            where.append("(e.path = ? OR e.path LIKE ? ESCAPE '\\')")
+            where.append("(d.path = ? OR d.path LIKE ? ESCAPE '\\')")
             escaped_p = norm_prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             params.extend([norm_prefix, escaped_p + "/%"])
 
     if fts_expr is not None:
         sql = (
-            f"SELECT {_ENTRY_COLS_E} FROM entries e "
-            f"JOIN entries_fts f ON f.rowid = e.id "
-            f"WHERE entries_fts MATCH ?"
+            f"SELECT {_DIR_COLS_D_WITH_BLOB} FROM dirs d "
+            f"JOIN dirs_fts f ON f.rowid = d.id "
+            f"WHERE dirs_fts MATCH ?"
         )
         query_params: List[object] = [fts_expr]
         if where:
             sql += " AND " + " AND ".join(where)
             query_params.extend(params)
-        sql += " ORDER BY e.path"
+        sql += " ORDER BY d.path"
     else:
-        sql = f"SELECT {_ENTRY_COLS_E} FROM entries e"
+        sql = f"SELECT {_DIR_COLS_D_WITH_BLOB} FROM dirs d"
         query_params = []
         if where:
             sql += " WHERE " + " AND ".join(where)
             query_params.extend(params)
-        sql += " ORDER BY e.path"
+        sql += " ORDER BY d.path"
 
     cur = db.conn.execute(sql, query_params)
     yielded = 0
+    want_dirs = ft is None or ft == FTYPE_DIR
+    want_files = ft is None or ft != FTYPE_DIR
+
     for row in cur:
-        entry = _row_to_entry(row)
-        target = entry.name if basename else entry.path
-        if not all(m(target) for m in matchers):
-            continue
-        if existing_only and not os.path.lexists(entry.path):
-            continue
-        yield entry
-        yielded += 1
-        if limit is not None and yielded >= limit:
-            return
+        if want_dirs:
+            dir_entry = _dir_row_to_entry(row)
+            target = dir_entry.name if basename else dir_entry.path
+            if all(m(target) for m in matchers):
+                if not existing_only or os.path.lexists(dir_entry.path):
+                    yield dir_entry
+                    yielded += 1
+                    if limit is not None and yielded >= limit:
+                        return
+
+        if want_files and row[20]:
+            for fe in unpack_dir_file_entries(row):
+                if ft is not None and fe.ftype != ft:
+                    continue
+                target = fe.name if basename else fe.path
+                if not all(m(target) for m in matchers):
+                    continue
+                if existing_only and not os.path.lexists(fe.path):
+                    continue
+                yield fe
+                yielded += 1
+                if limit is not None and yielded >= limit:
+                    return
 
 
 def run_locate(
