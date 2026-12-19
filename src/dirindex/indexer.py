@@ -101,7 +101,7 @@ class DirectoryIndexer:
         exclude_patterns: Sequence[str] = (),
         prune_paths: Sequence[str] = (),
         default_prunes: bool = True,
-        fast_mtime_skip: bool = False,
+        fast_mtime_skip: bool = True,
         full_rescan: bool = False,
         verbose: int = 0,
         quiet: bool = False,
@@ -119,6 +119,8 @@ class DirectoryIndexer:
         self.quiet = quiet
         # Optional ProgressReporter (see progress.py); called once per visited directory.
         self.progress = progress
+        # Preloaded parent_id -> [dir_row, ...] cache for O(1) mtime-skip traversal.
+        self._dir_children_cache: Optional[Dict[int, List[Tuple]]] = None
 
     def _effective_prunes(self, root_path: str) -> Set[str]:
         prunes = set(self.explicit_prunes)
@@ -141,7 +143,9 @@ class DirectoryIndexer:
         return False
 
     def _log_warn(self, msg: str) -> None:
-        if not self.quiet and self.verbose > 0:
+        if not self.quiet:
+            if self.progress is not None:
+                self.progress.finish()
             print(f"dirindex: warning: {msg}", file=sys.stderr)
 
     def index_path(self, target: str) -> IndexStats:
@@ -215,16 +219,21 @@ class DirectoryIndexer:
                         "UPDATE roots SET entry_id = ? WHERE id = ?", (entry_id, root_id)
                     )
                 else:
-                    self._update_existing_dir(
-                        existing_row=row,
-                        root_id=root_id,
-                        dir_path=root_path,
-                        st=root_st,
-                        root_dev=root_dev,
-                        last_scan_ns=last_scan_ns,
-                        prunes=prunes,
-                        stats=stats,
-                    )
+                    if self.fast_mtime_skip and not self.full_rescan:
+                        self._preload_dir_children(root_id)
+                    try:
+                        self._update_existing_dir(
+                            existing_row=row,
+                            root_id=root_id,
+                            dir_path=root_path,
+                            st=root_st,
+                            root_dev=root_dev,
+                            last_scan_ns=last_scan_ns,
+                            prunes=prunes,
+                            stats=stats,
+                        )
+                    finally:
+                        self._dir_children_cache = None
 
                 elapsed_ms = int((time.monotonic() - start_mono) * 1000)
                 self.conn.execute(
@@ -342,7 +351,22 @@ class DirectoryIndexer:
         ).fetchall()
         return {r[2]: r for r in rows}
 
+    def _preload_dir_children(self, root_id: int) -> None:
+        """Load all directory rows for a root in one sequential scan for fast mtime-skip."""
+        cache: Dict[int, List[Tuple]] = {}
+        cur = self.conn.execute(
+            f"SELECT {self._RAW_COLS} FROM entries WHERE root_id = ? AND is_dir = 1",
+            (root_id,),
+        )
+        for row in cur:
+            pid = row[1]
+            if pid is not None:
+                cache.setdefault(pid, []).append(row)
+        self._dir_children_cache = cache
+
     def _fetch_child_dirs_raw(self, parent_id: int) -> List[Tuple]:
+        if self._dir_children_cache is not None:
+            return self._dir_children_cache.get(parent_id, [])
         return self.conn.execute(
             f"SELECT {self._RAW_COLS} FROM entries WHERE parent_id = ? AND is_dir = 1",
             (parent_id,),

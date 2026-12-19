@@ -68,7 +68,7 @@ _dirindex()
 	if [[ $cur == -* ]]; then
 		case "$cmd" in
 			update)
-				COMPREPLY=($(compgen -W '-d --db --database -x --one-file-system --exclude --prune --no-default-prunes -m --fast --mtime-skip -f --full --remove-root --vacuum --progress -v --verbose -q --quiet -h --help --version' -- "$cur"))
+				COMPREPLY=($(compgen -W '-d --db --database -x --one-file-system --exclude --prune --no-default-prunes -m --fast --mtime-skip --check-files -f --full --remove-root --vacuum --progress -v --verbose -q --quiet -h --help --version' -- "$cur"))
 				;;
 			locate)
 				COMPREPLY=($(compgen -W '-d --db --database -b --basename -w --wholename -i --ignore-case -c --count -l --limit -0 --null -r --regexp --regex -e --existing -t --type -L --long --si -P --prefix --dir -h --help' -- "$cur"))
@@ -105,7 +105,7 @@ _dirindex_update()
 	_init_completion || return
 
 	if [[ $cur == -* ]]; then
-		COMPREPLY=($(compgen -W '-d --db --database -x --one-file-system --exclude --prune --no-default-prunes -m --fast --mtime-skip -f --full --remove-root --vacuum --progress -v --verbose -q --quiet -h --help --version' -- "$cur"))
+		COMPREPLY=($(compgen -W '-d --db --database -x --one-file-system --exclude --prune --no-default-prunes -m --fast --mtime-skip --check-files -f --full --remove-root --vacuum --progress -v --verbose -q --quiet -h --help --version' -- "$cur"))
 		return
 	fi
 	_filedir -d

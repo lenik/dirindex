@@ -11,6 +11,11 @@ dirindex (0.1.0) unstable; urgency=medium
     when not a terminal)
   * Handle Ctrl+C during update cleanly: roll back the interrupted
     directory, exit 130 with a message instead of a traceback
+  * Print scan errors/warnings to stderr by default (unless -q),
+    clearing any active --progress line first
+  * Make directory mtime-skip the default incremental update mode with
+    single-query directory cache preloading; add --check-files for
+    thorough per-file stat
 
  -- Lenik (谢继雷) <lenik@bodz.net>  Sat, 19 Dec 2026 22:16:28 +0800
 

@@ -139,7 +139,8 @@ def _make_update_parser(prog: str) -> argparse.ArgumentParser:
     p.add_argument("--exclude", action="append", default=[], metavar="PATTERN", help="Exclude entries matching glob pattern")
     p.add_argument("--prune", action="append", default=[], metavar="PATH", help="Prune directory path")
     p.add_argument("--no-default-prunes", action="store_true", help="Do not auto-prune /proc, /sys, /dev, /run when indexing /")
-    p.add_argument("-m", "--fast", "--mtime-skip", dest="fast", action="store_true", help="Skip scandir() on directories whose mtime/ctime is unchanged")
+    p.add_argument("-m", "--fast", "--mtime-skip", dest="fast", action="store_true", help="Skip scandir() on directories whose mtime/ctime is unchanged (default)")
+    p.add_argument("--check-files", action="store_true", help="Also stat regular files inside directories whose mtime is unchanged")
     p.add_argument("-f", "--full", action="store_true", help="Force full rescan ignoring cached mtime")
     p.add_argument("--remove-root", action="append", default=[], metavar="DIR", help="Remove an indexed root from the database")
     p.add_argument("--vacuum", action="store_true", help="Optimize FTS5 index and VACUUM SQLite database after update")
@@ -243,7 +244,7 @@ def _cmd_update(
             exclude_patterns=list(ns.exclude) + conf_excludes,
             prune_paths=list(ns.prune) + conf_prunes,
             default_prunes=not ns.no_default_prunes,
-            fast_mtime_skip=ns.fast,
+            fast_mtime_skip=not ns.check_files,
             full_rescan=ns.full,
             verbose=verbose,
             quiet=quiet,
