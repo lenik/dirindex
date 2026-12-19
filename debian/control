@@ -1,18 +1,27 @@
 Source: dirindex
 Section: utils
 Priority: optional
-Maintainer: Lenik <dirindex@bodz.net>
-Build-Depends: debhelper-compat (= 13), meson, ninja-build, python3, gettext, asciidoctor
+Maintainer: Lenik (谢继雷) <dirindex@bodz.net>
+Build-Depends: debhelper-compat (= 13), gcc | c-compiler, meson, ninja-build, python3, gettext, asciidoctor
 Standards-Version: 4.6.0
 Homepage: https://github.com/lenik/dirindex
 Rules-Requires-Root: no
 
 Package: dirindex
 Architecture: any
-Depends: 
-    python3, 
+Depends:
+    python3,
+    ${shlibs:Depends},
     ${misc:Depends}
-Description: Meson-based CLI project template with example app
- dirindex is a template repository for small Python command-line utilities.
- It currently ships the dirindex example application and Debian packaging
- metadata, and includes Python unittest integration.
+Suggests:
+    python3-tk
+Description: Directory indexer with SQLite trigram search and instant disk usage tools
+ dirindex indexes specified directories into a SQLite database with an FTS5
+ trigram index for fast filename search (similar to plocate) and precomputed
+ recursive directory statistics (disk usage, apparent size, file count, and
+ deep mtime).
+ .
+ Updates run incrementally using mtime (including a setuid-root capable
+ dirindex-update launcher for system databases), and the package provides
+ index-backed du, ncdu, gdu, and baobab alternatives along with locate and
+ info commands.

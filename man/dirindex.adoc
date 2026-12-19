@@ -9,31 +9,43 @@ v{project-version}, {project-year}
 
 == Name
 
-dirindex - concatenate files to standard output
+dirindex - index directories into SQLite for trigram filename search and instant disk usage statistics
 
 == Synopsis
 
-*dirindex* [_OPTION_]... [_FILE_]...
+*dirindex* [_GLOBAL OPTIONS_] _COMMAND_ [_OPTIONS_]...
+
+*dirindex-update* [_OPTIONS_] [_DIR_]...
 
 == Description
 
-Copy each _FILE_ to standard output in order.
-If _FILE_ is a single dash (*-*), read standard input at that position.
-If no _FILE_ is given, read standard input once.
+*dirindex* builds and incrementally maintains a SQLite database indexing
+specified directory trees. It pairs a SQLite FTS5 trigram index for fast
+substring, glob, and regular-expression filename search (inspired by
+*plocate*(1)) with precomputed recursive directory statistics:
 
-*dirindex* is similar in spirit to *cat*(1): it writes the concatenation of
-inputs to standard output.
+* allocated disk usage (*size*, from `st_blocks * 512`),
+* apparent size (*apparent-size*, from `st_size`),
+* recursive file count and subdirectory count, and
+* *deep mtime* (`max(mtime)` across a directory and all its descendants).
 
-== Options
+Because directory aggregates are maintained incrementally during updates
+(utilizing `mtime` to avoid rewriting unchanged entries and optionally skipping
+unchanged directories with `--fast`), the `du`, `ncdu`, `gdu`, and `baobab`
+subcommands inspect large trees nearly instantaneously from the index.
+
+== Global Options
+
+*-d, --db, --database* _PATH_::
+  Use _PATH_ as the SQLite database file. Overrides `DIRINDEX_DB`.
+  By default, privileged updates write to `/var/lib/dirindex/dirindex.db` and
+  unprivileged updates write to `${XDG_CACHE_HOME:-~/.cache}/dirindex/dirindex.db`.
 
 *-v, --verbose*::
-  Print each file name (or ``standard input`` for *-*) to standard error
-  before copying that input.
-  Repeat for more verbose logging.
+  Increase verbosity; repeat for more detail.
 
 *-q, --quiet*::
-  Suppress messages that would be printed by *--verbose*.
-  If both *--verbose* and *--quiet* are given, *--quiet* wins.
+  Suppress non-error output.
 
 *-h, --help*::
   Print a usage summary and exit successfully.
@@ -41,13 +53,84 @@ inputs to standard output.
 *--version*::
   Print version and license information and exit successfully.
 
-== Exit status
+== Commands
 
-*0*::
-  Success.
+*update* [_OPTIONS_] [_DIR_]...::
+  Alias for *dirindex-update*. Incrementally index or refresh _DIR_(s) using
+  `mtime`. When no _DIR_ is given, refreshes all roots already stored in the
+  database (or configured in `/etc/dirindex.conf` when running as root).
+  Supports `-x`/`--one-file-system`, `--exclude` _PATTERN_, `--prune` _PATH_,
+  `--no-default-prunes`, `-m`/`--fast`/`--mtime-skip`, `-f`/`--full`,
+  `--remove-root` _DIR_, and `--vacuum`.
 
-*1*::
-  An error occurred (invalid options, unreadable file, or I/O error).
+*locate* [_OPTIONS_] _PATTERN_...::
+  Search indexed paths using the SQLite FTS5 trigram index (similar to
+  *plocate*(1)). Multiple patterns are ANDed. Plain patterns match substrings;
+  patterns containing `*`, `?`, or `[` match globs; `-r`/`--regex` enables
+  regular expressions. Supports `-b`/`--basename`, `-w`/`--wholename`,
+  `-i`/`--ignore-case`, `-c`/`--count`, `-l`/`--limit` _N_, `-0`/`--null`,
+  `-e`/`--existing`, `-t`/`--type` `{f,d,l}`, `-L`/`--long`, `--si`, and
+  `-P`/`--prefix` _DIR_.
+
+*du* [_OPTIONS_] [_DIR_]...::
+  Mimic GNU *du*(1) using precomputed index totals. Supports `-a`/`--all`,
+  `-s`/`--summarize`, `-d`/`--max-depth` _N_, `-h`/`--human-readable`, `--si`,
+  `-b`/`--bytes`, `-k`, `-m`, `-B`/`--block-size` _SIZE_, `--apparent-size`,
+  `-c`/`--total`, `--time` (displays *deep mtime*), `--time-style`,
+  `--files`/`--count`, `-S`/`--separate-dirs`, `-t`/`--threshold` _SIZE_,
+  `-0`/`--null`, and `--sort`.
+
+*ncdu* [_OPTIONS_] [_DIR_]::
+  Interactive ncurses disk usage browser mimicking *ncdu*(1) from the index.
+  Supports `--apparent-size`, `--si`, `-e`/`--extended`, `--show-itemcount`,
+  `--show-mtime`, `--show-percent`, `--graph-style`, `--sort`, `--hide-hidden`,
+  `--group-directories-first`, `-o` _FILE_ (ncdu JSON export), and `-n`.
+
+*gdu* [_OPTIONS_] [_DIR_]::
+  Interactive and non-interactive disk usage browser mimicking *gdu*(1) from
+  the index. Supports `-a`/`--show-apparent-size`, `-B`/`--show-relative-size`,
+  `-C`/`--show-item-count`, `-M`/`--show-mtime`, `--si`, `-H`/`--no-hidden`,
+  `-c`/`--no-color`, `-n`/`--non-interactive`, `-s`/`--summarize`,
+  `--no-prefix`, and `-o` _FILE_.
+
+*baobab* [_OPTIONS_] [_DIR_]::
+  Graphical disk usage analyzer (Rings Sunburst + Squarified Treemap + sortable
+  folder list) powered by the index. Supports `-a`/`--apparent-size`, `--si`,
+  and `--chart` `{rings,treemap}`.
+
+*info* [_OPTIONS_]::
+  Show database location, file size, SQLite/FTS5 trigram status, entry counts,
+  and per-root statistics. Supports `--json`, `--si`, and `-b`/`--bytes`.
+
+*version*::
+  Output version and license information.
+
+== Setuid Root (`dirindex-update`)
+
+*dirindex-update* is a small compiled C launcher designed to be installed
+setuid root (`4755 root:root`) so unprivileged users can trigger system index
+updates into `/var/lib/dirindex/dirindex.db`.
+
+When running with elevated privileges, *dirindex-update* strips dangerous
+environment variables, invokes Python in isolated mode (`python3 -I`) against
+the fixed installed entry script, and drops privileges irreversibly back to the
+real UID/GID if a custom `-d`/`--db` path is supplied.
+
+== Files
+
+`/var/lib/dirindex/dirindex.db`::
+  Default system-wide index database.
+
+`${XDG_CACHE_HOME:-~/.cache}/dirindex/dirindex.db`::
+  Default per-user index database.
+
+`/etc/dirindex.conf`::
+  Optional key=value configuration file (`ROOTS`, `PRUNEPATHS`, `PRUNENAMES`,
+  `ONE_FILE_SYSTEM`) consulted when updating an empty system database.
+
+== See Also
+
+*plocate*(1), *du*(1), *ncdu*(1), *gdu*(1), *baobab*(1)
 
 == Author
 
@@ -57,8 +140,7 @@ Written by {project-author} <{project-email}>.
 
 Copyright (C) {project-year}.
 License AGPL-3.0-or-later.
-This is free software: you are free to change and redistribute it under the
-terms of the GNU Affero General Public License.
+This is free software: you are free to change and redistribute it.
 There is NO WARRANTY, to the extent permitted by law.
 See the LICENSE file in the source distribution for the full license text,
 including supplemental terms stating this project opposes AI exploitation and

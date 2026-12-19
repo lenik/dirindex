@@ -1,0 +1,6 @@
+option(
+    'setuid',
+    type: 'boolean',
+    value: false,
+    description: 'Install dirindex-update with setuid root permissions (4755 root:root)',
+)

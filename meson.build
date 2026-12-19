@@ -1,5 +1,6 @@
 project(
     'dirindex',
+    'c',
     version: run_command(
         'sh',
         '-c', '''
@@ -18,6 +19,7 @@ project(
         check: false,
     ).stdout().strip(),
     license: 'AGPL-3.0-or-later',
+    default_options: ['c_std=c11', 'warning_level=2'],
 )
 
 project_author = 'Lenik'
@@ -31,36 +33,73 @@ asciidoctor = find_program('asciidoctor', required: true)
 prefix = get_option('prefix')
 bindir = prefix / get_option('bindir')
 datadir = prefix / get_option('datadir')
+pkgdatadir = datadir / meson.project_name()
 localedir = prefix / get_option('localedir')
 mandir = prefix / get_option('mandir')
 pkgdocdir = datadir / 'doc' / meson.project_name()
 
+# Prefer system /usr/bin/python3 for the setuid-capable C launcher so setuid
+# execution never depends on a developer virtualenv path.
+system_python = fs.exists('/usr/bin/python3') ? '/usr/bin/python3' : py.full_path()
+
 subdir('po')
 
-dirindex_exe = custom_target(
-    'dirindex',
-    input: 'src/dirindex.py',
-    output: 'dirindex',
-    command: [
-        py,
-        '-c',
-        'import os, shutil, sys; shutil.copyfile(sys.argv[1], sys.argv[2]); os.chmod(sys.argv[2], 0o755)',
-        '@INPUT@',
-        '@OUTPUT@',
-    ],
-    build_by_default: true,
-    install: true,
-    install_dir: bindir,
+py_sources = files(
+    'src/dirindex/__init__.py',
+    'src/dirindex/__main__.py',
+    'src/dirindex/baobab.py',
+    'src/dirindex/cli.py',
+    'src/dirindex/db.py',
+    'src/dirindex/du.py',
+    'src/dirindex/formatters.py',
+    'src/dirindex/i18n.py',
+    'src/dirindex/indexer.py',
+    'src/dirindex/info.py',
+    'src/dirindex/locate.py',
+    'src/dirindex/tui.py',
 )
 
-commons_mod = custom_target(
-    'commons',
-    input: 'src/commons.py',
-    output: 'commons.py',
-    command: ['cp', '@INPUT@', '@OUTPUT@'],
-    build_by_default: true,
+install_data(
+    py_sources,
+    install_dir: pkgdatadir / 'dirindex',
+)
+
+script_conf = configuration_data()
+script_conf.set('PKGDATADIR', pkgdatadir)
+script_conf.set('SRCDIR', meson.project_source_root() / 'src')
+script_conf.set('VERSION', meson.project_version())
+
+dirindex_exe = configure_file(
+    input: 'src/dirindex-bin.py.in',
+    output: 'dirindex',
+    configuration: script_conf,
     install: true,
     install_dir: bindir,
+    install_mode: 'rwxr-xr-x',
+)
+
+dirindex_update_entry = configure_file(
+    input: 'src/dirindex-update-entry.py.in',
+    output: 'dirindex-update.py',
+    configuration: script_conf,
+    install: true,
+    install_dir: pkgdatadir,
+    install_mode: 'rwxr-xr-x',
+)
+
+dirindex_update_mode = get_option('setuid') ? ['rwsr-xr-x', 'root', 'root'] : 'rwxr-xr-x'
+
+dirindex_update_exe = executable(
+    'dirindex-update',
+    'src/dirindex_update.c',
+    c_args: [
+        '-DDIRINDEX_PYTHON_BIN="' + system_python + '"',
+        '-DDIRINDEX_UPDATE_ENTRY="' + (pkgdatadir / 'dirindex-update.py') + '"',
+        '-DDIRINDEX_DEV_ENTRY="' + (meson.project_build_root() / 'dirindex-update.py') + '"',
+    ],
+    install: true,
+    install_dir: bindir,
+    install_mode: dirindex_update_mode,
 )
 
 install_data(
@@ -100,10 +139,11 @@ custom_target(
 test(
     'python-unit',
     py,
-    args: ['-m', 'unittest', 'discover', '-s', (meson.project_source_root() / 'tests'), '-p', 'test_*.py'],
+    args: ['-m', 'unittest', 'discover', '-s', (meson.project_source_root() / 'tests'), '-p', 'test_*.py', '-v'],
     env: [
         'PYTHONPATH=' + (meson.project_source_root() / 'src'),
         'DIRINDEX_LOCALEDIR=' + (meson.project_build_root() / 'po'),
+        'DIRINDEX_BUILD_DIR=' + meson.project_build_root(),
     ],
 )
 
@@ -139,6 +179,7 @@ run_target(
             mandir="@3@"
             mkdir -p "$bindir" "$datadir/bash-completion/completions" "$mandir/man1"
             sudo ln -sfn "@BUILD_ROOT@/dirindex" "$bindir/dirindex"
+            sudo ln -sfn "@BUILD_ROOT@/dirindex-update" "$bindir/dirindex-update"
             sudo ln -sfn "@BUILD_ROOT@/dirindex.1" "$mandir/man1/dirindex.1"
             sudo ln -sfn "@SOURCE_ROOT@/dirindex.bash" "$datadir/bash-completion/completions/dirindex"
             printf "Symlinks installed under %s\n" "$prefix"
@@ -155,7 +196,7 @@ run_target(
             bindir="@1@"
             datadir="@2@"
             mandir="@3@"
-            for p in "$bindir/dirindex" "$mandir/man1/dirindex.1" "$datadir/bash-completion/completions/dirindex"
+            for p in "$bindir/dirindex" "$bindir/dirindex-update" "$mandir/man1/dirindex.1" "$datadir/bash-completion/completions/dirindex"
             do
                 if [ -L "$p" ]; then
                     sudo rm -f "$p"

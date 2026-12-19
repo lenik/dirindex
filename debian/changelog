@@ -1,3 +1,14 @@
+dirindex (0.1.0) unstable; urgency=medium
+
+  * Implement SQLite + FTS5 trigram directory indexer and disk usage
+    suite
+  * Add incremental mtime-based indexing with disk usage, apparent size,
+    file count, and deep mtime rollups
+  * Add setuid-root capable C launcher dirindex-update and CLI commands
+    (update, locate, du, ncdu, gdu, baobab, info, version)
+
+ -- Lenik (谢继雷) <lenik@bodz.net>  Sat, 19 Dec 2026 22:16:28 +0800
+
 dirindex (0.0.1) unstable; urgency=medium
 
   * Initial release

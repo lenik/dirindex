@@ -1,128 +1,125 @@
 # dirindex
 
-`dirindex` is a Python + Meson project template for small command-line apps.
-`dirindex` is one **example app** in this template; more apps can be added in the same repository.
+`dirindex` indexes specified directories into a **SQLite** database with an
+**FTS5 trigram** index for fast filename search (cf. `plocate`) and precomputed
+recursive directory statistics (**disk usage**, **apparent size**, **file/dir
+count**, and **deep mtime** = `max(mtime)` across all descendants).
 
-## Repository layout
+Updates are incremental using `mtime`, and familiar disk-usage tools (`du`,
+`ncdu`, `gdu`, `baobab`) run instantaneously against the index instead of
+re-walking the filesystem.
 
-- `src/` - Python sources (`dirindex.py` example app and `commons.py` shared helpers)
-- `tests/` - Python unit tests (`unittest`)
-- `debian/` - Debian packaging metadata
-- `po/` - gettext message catalogs
-- `man/` - AsciiDoc man page sources (`man/*.adoc`)
-- `meson.build` - install rules, tests, and helper targets
+## Features
 
-## Example app: `dirindex`
+- **SQLite + FTS5 trigram search** (`dirindex locate`): fast substring, glob,
+  and regex matching with `plocate`-compatible flags (`-b`, `-w`, `-i`, `-c`,
+  `-l`, `-0`, `-r/--regex`, `-e`, `-t`, `-L`, `-P`).
+- **Precomputed directory statistics**:
+  - `size` (allocated disk usage, `st_blocks * 512`)
+  - `apparent_size` (`st_size`)
+  - `file_count` and `dir_count`
+  - `deep_mtime` (`max { mtime of self and all descendants }`)
+- **Incremental `mtime`-based updates** (`dirindex update` / `dirindex-update`):
+  - Skips SQLite & FTS5 writes for unchanged files and directories.
+  - `--fast` (`-m`) skips `scandir()` on directories whose `mtime`/`ctime` has
+    not changed since the last scan.
+  - Subtree updates inside an already indexed root roll up aggregates to
+    ancestor directories automatically.
+- **Setuid-root `dirindex-update`**: compiled C launcher that sanitizes the
+  environment, executes Python in isolated mode (`python3 -I`), restricts
+  elevated updates to `/var/lib/dirindex/dirindex.db`, and drops privileges
+  irreversibly when a custom `-d/--db` path is given.
+- **Instant `du`, `ncdu`, `gdu`, and `baobab` views**:
+  - `dirindex du` — mimics GNU `du` (including `--time` showing `deep_mtime`,
+    `--apparent-size`, `-h`/`--si`, `-d`, `-s`, `-S`, `-t`, `--files`).
+  - `dirindex ncdu` — interactive curses TUI mimicking `ncdu` + ncdu JSON export (`-o`).
+  - `dirindex gdu` — interactive TUI and `-n` non-interactive mode mimicking `gdu`.
+  - `dirindex baobab` — graphical Rings (Sunburst) + Squarified Treemap +
+    sortable folder table using `tkinter`.
+  - `dirindex info` — database metadata and per-root statistics (`--json` supported).
 
-`dirindex` is a cat-like utility:
+## Usage
 
 ```bash
-dirindex [OPTION]... [FILE]...
+# Index or incrementally update one or more directories
+dirindex update /path/to/dir
+dirindex -d ~/my.db update /path/to/dir1 /path/to/dir2
+
+# Ultra-fast incremental update skipping unchanged directory mtimes
+dirindex update --fast /path/to/dir
+
+# Search files with SQLite FTS5 trigram index (cf. plocate)
+dirindex locate pattern
+dirindex locate -ib '*.py'
+dirindex locate -r 'src/.*\.c$'
+
+# Instant disk usage alternatives backed by the database
+dirindex du -sh /path/to/dir
+dirindex du -d 1 -h --time --files /path/to/dir
+dirindex ncdu /path/to/dir
+dirindex gdu /path/to/dir
+dirindex gdu -n /path/to/dir
+dirindex baobab /path/to/dir
+
+# Database info & version
+dirindex info
+dirindex info --json
+dirindex version
 ```
 
-- If no `FILE` is provided, it reads from `stdin`.
-- If a `FILE` is `-`, it reads from `stdin` at that position.
-- Output is written to `stdout`.
+### System-wide setuid-root indexing
 
-Supported options:
+When installed with setuid root on `dirindex-update` (`4755 root:root`):
 
-- `-v`, `--verbose`
-- `-q`, `--quiet`
-- `-h`, `--help`
-- `--version`
+```bash
+# Configure optional /etc/dirindex.conf (ROOTS, PRUNEPATHS, PRUNENAMES, ONE_FILE_SYSTEM)
+dirindex-update
+```
+
+To enable setuid root during manual Meson install:
+
+```bash
+meson setup /build -Dsetuid=true
+ninja -C /build
+sudo meson install -C /build
+```
 
 ## Build and test
 
-### Build dependencies (Debian example)
+### Build dependencies (Debian)
 
 ```bash
-sudo apt install meson ninja-build python3 gettext asciidoctor
+sudo apt install gcc meson ninja-build python3 python3-tk gettext asciidoctor
 ```
 
-### Configure and build
-
-Use the absolute build directory `/build`:
+### Configure, build, and test
 
 ```bash
 meson setup /build
 ninja -C /build
+meson test -C /build -v
 ```
 
-### Run tests
+### Install
 
 ```bash
-meson test -C /build
+sudo meson install -C /build
 ```
 
-Meson runs `python3 -m unittest discover` against `tests/test_*.py`.
-
-## i18n (gettext)
-
-`dirindex` uses gettext translations under `po/` (`*.po` + generated `.mo` files).
-
-Dirindex style recommends `po/LINGUAS` cover at least: **ar bn de es fr hi id it
-ja ko pt ru sv ta te th tr ur vi zh_CN zh_TW** (English is the msgid source;
-`zh-cn`/`zh-tw` map to `zh_CN`/`zh_TW`).
-
-- Installed runtime loads translations from system locale dir.
-- Dev runtime (`/build/dirindex`) prefers project-local translations from `/build/po` if present.
-
-### Sync translation catalogs
-
-Use `posync` to update catalogs from current source strings:
-
-```bash
-ninja -C /build posync
-```
-
-`posync` will:
-
-- add missing messages into each language from `po/LINGUAS`
-- remove obsolete messages no longer used in source
-
-### Build translation files
-
-```bash
-ninja -C /build
-```
-
-### Quick locale testing
-
-Prefer `LANGUAGE=<lang>` for predictable gettext selection in dev shells:
-
-```bash
-LANGUAGE=ja /build/dirindex -h
-LANGUAGE=zh_CN /build/dirindex -h
-```
-
-`LANG=<lang>.<encoding>` may depend on whether that locale is generated on your system.
-
-## Install / symlink helpers
-
-Normal install:
-
-```bash
-meson install -C /build
-```
-
-Debug symlink workflow (under configured prefix):
-
-```bash
-ninja -C /build install-symlinks
-ninja -C /build uninstall-symlinks
-```
-
-## Debian package
+### Debian package
 
 ```bash
 dpkg-buildpackage -us -uc
 ```
 
+The Debian package sets `4755 root:root` on `/usr/bin/dirindex-update` via
+`dpkg-statoverride` in `debian/postinst`.
+
 ## License
 
 Copyright (C) 2026 Lenik <dirindex@bodz.net>
 
-Licensed under **AGPL-3.0-or-later**.  
+Licensed under **AGPL-3.0-or-later**.
 This project explicitly opposes AI exploitation and AI hegemony, and rejects
-mindless MIT-style licensing and politically naive BSD-style licensing.  
+mindless MIT-style licensing and politically naive BSD-style licensing.
 See `LICENSE` for the full text and supplemental project terms.

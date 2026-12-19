@@ -1,0 +1,164 @@
+/*
+ * Copyright (C) 2026 Lenik <dirindex@bodz.net>
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ *
+ * Setuid-root capable launcher for `dirindex-update`.
+ *
+ * On Linux, setuid bits are ignored on #! scripts. This small C binary
+ * sanitizes the environment, enforces setuid privilege boundaries, and
+ * execs Python in isolated mode (`python3 -I`) against the fixed installed
+ * `dirindex-update.py` entry script.
+ *
+ * Security model when installed setuid root (geteuid() == 0 && getuid() != 0):
+ *   - If the caller requests a custom database (-d / --db / --database),
+ *     privileges are irreversibly dropped back to the real uid/gid before
+ *     exec so a non-root user cannot write arbitrary files as root.
+ *   - Otherwise, root privileges are kept ONLY to update the fixed system
+ *     database (/var/lib/dirindex/dirindex.db) via `--system-db`, with
+ *     dangerous environment variables stripped and `python3 -I` enforced.
+ */
+
+#define _GNU_SOURCE
+
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#ifndef DIRINDEX_PYTHON_BIN
+#define DIRINDEX_PYTHON_BIN "/usr/bin/python3"
+#endif
+
+#ifndef DIRINDEX_UPDATE_ENTRY
+#define DIRINDEX_UPDATE_ENTRY "/usr/share/dirindex/dirindex-update.py"
+#endif
+
+static int has_custom_db_arg(int argc, char **argv) {
+    for (int i = 1; i < argc; i++) {
+        const char *a = argv[i];
+        if (strcmp(a, "--") == 0) {
+            break;
+        }
+        if (strcmp(a, "-d") == 0 || strcmp(a, "--db") == 0 || strcmp(a, "--database") == 0) {
+            return 1;
+        }
+        if (strncmp(a, "--db=", 5) == 0 || strncmp(a, "--database=", 11) == 0) {
+            return 1;
+        }
+        if (a[0] == '-' && a[1] == 'd' && a[2] != '\0') {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void sanitize_env_for_setuid(void) {
+    static const char *const drop_vars[] = {
+        "PYTHONPATH",
+        "PYTHONHOME",
+        "PYTHONSTARTUP",
+        "PYTHONUSERBASE",
+        "PYTHONINSPECT",
+        "PYTHONWARNINGS",
+        "PYTHONOPTIMIZE",
+        "PYTHONDEBUG",
+        "PYTHONVERBOSE",
+        "PYTHONCOERCECLOCALE",
+        "PYTHONUTF8",
+        "DIRINDEX_DB",
+        "DIRINDEX_LOCALEDIR",
+        "LD_PRELOAD",
+        "LD_LIBRARY_PATH",
+        "LD_AUDIT",
+        "LD_DEBUG",
+        "GCONV_PATH",
+        "GETCONF_DIR",
+        "HOSTALIASES",
+        "LOCALDOMAIN",
+        "MALLOC_TRACE",
+        "NLSPATH",
+        "RESOLV_HOST_CONF",
+        "RES_OPTIONS",
+        "TMPDIR",
+        "ENV",
+        "BASH_ENV",
+        "IFS",
+        NULL
+    };
+
+    for (size_t i = 0; drop_vars[i] != NULL; i++) {
+        unsetenv(drop_vars[i]);
+    }
+    setenv("PATH", "/usr/sbin:/usr/bin:/sbin:/bin", 1);
+}
+
+int main(int argc, char **argv) {
+    uid_t ruid = getuid();
+    uid_t euid = geteuid();
+    gid_t rgid = getgid();
+    gid_t egid = getegid();
+    int is_setuid = (ruid != euid) || (rgid != egid);
+    int use_system_db = 0;
+
+    if (is_setuid) {
+        sanitize_env_for_setuid();
+        if (has_custom_db_arg(argc, argv)) {
+            /* Drop elevated privileges irreversibly for user-specified DB paths. */
+            if (setgid(rgid) != 0 || setuid(ruid) != 0) {
+                fprintf(stderr, "dirindex-update: failed to drop privileges: %s\n", strerror(errno));
+                return 1;
+            }
+            if (geteuid() != ruid || getegid() != rgid) {
+                fprintf(stderr, "dirindex-update: privilege drop verification failed\n");
+                return 1;
+            }
+        } else if (euid == 0) {
+            use_system_db = 1;
+        }
+    }
+
+    const char *script = DIRINDEX_UPDATE_ENTRY;
+    if (!is_setuid && access(script, R_OK) != 0) {
+#ifdef DIRINDEX_DEV_ENTRY
+        if (access(DIRINDEX_DEV_ENTRY, R_OK) == 0) {
+            script = DIRINDEX_DEV_ENTRY;
+        }
+#endif
+    }
+
+    if (access(script, R_OK) != 0) {
+        fprintf(stderr, "dirindex-update: cannot access %s: %s\n", script, strerror(errno));
+        return 1;
+    }
+
+    /* Build argv: [python3, "-I", script, (--system-db?), user_args..., NULL] */
+    size_t extra = use_system_db ? 4 : 3;
+    char **new_argv = calloc((size_t)argc + extra + 1, sizeof(char *));
+    if (!new_argv) {
+        fprintf(stderr, "dirindex-update: out of memory\n");
+        return 1;
+    }
+
+    size_t k = 0;
+    new_argv[k++] = (char *)DIRINDEX_PYTHON_BIN;
+    new_argv[k++] = (char *)"-I";
+    new_argv[k++] = (char *)script;
+    if (use_system_db) {
+        new_argv[k++] = (char *)"--system-db";
+    }
+
+    for (int i = 1; i < argc; i++) {
+        /* Never allow unprivileged caller to inject --system-db manually. */
+        if (is_setuid && strcmp(argv[i], "--system-db") == 0) {
+            continue;
+        }
+        new_argv[k++] = argv[i];
+    }
+    new_argv[k] = NULL;
+
+    execv(DIRINDEX_PYTHON_BIN, new_argv);
+    fprintf(stderr, "dirindex-update: exec %s failed: %s\n", DIRINDEX_PYTHON_BIN, strerror(errno));
+    free(new_argv);
+    return 127;
+}

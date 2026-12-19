@@ -1,2 +1,2 @@
-src/dirindex.py
-src/common_lib.py
+src/dirindex/cli.py
+src/dirindex/i18n.py

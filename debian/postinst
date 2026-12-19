@@ -1,0 +1,12 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = "configure" ]; then
+    if ! dpkg-statoverride --list /usr/bin/dirindex-update >/dev/null 2>&1; then
+        dpkg-statoverride --update --add root root 4755 /usr/bin/dirindex-update
+    fi
+    mkdir -p /var/lib/dirindex
+    chmod 0755 /var/lib/dirindex
+fi
+
+#DEBHELPER#

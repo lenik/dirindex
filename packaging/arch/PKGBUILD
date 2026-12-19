@@ -1,14 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# stub — align with debian/control and Meson install
 pkgname=dirindex
 pkgver=0.0.0
 pkgrel=1
-pkgdesc="Meson-based CLI template"
-arch=('any')
+pkgdesc="Directory indexer with SQLite trigram search and instant disk usage tools"
+arch=('x86_64' 'aarch64')
 url="https://github.com/lenik/dirindex"
 license=('AGPL-3.0-or-later')
-depends=('bash')
-makedepends=('meson' 'ninja' 'asciidoctor')
+depends=('python' 'glibc')
+optdepends=('tk: for the dirindex baobab GUI tool')
+makedepends=('gcc' 'meson' 'ninja' 'asciidoctor' 'gettext')
 source=()
 sha256sums=()
 
@@ -26,4 +26,6 @@ build() {
 package() {
   cd "$startdir/../.."
   DESTDIR="$pkgdir" meson install -C build-arch
+  chmod 4755 "$pkgdir/usr/bin/dirindex-update"
+  install -d "$pkgdir/var/lib/dirindex"
 }

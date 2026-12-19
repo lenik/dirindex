@@ -1,0 +1,27 @@
+#!/usr/bin/env python3
+# Copyright (C) 2026 Lenik <dirindex@bodz.net>
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+from __future__ import annotations
+
+import os
+import sys
+
+_PKG_DATADIR = "@PKGDATADIR@"
+_DEV_SRCDIR = "@SRCDIR@"
+_BUILD_VERSION = "@VERSION@"
+
+if os.path.isdir(os.path.join(_PKG_DATADIR, "dirindex")):
+    sys.path.insert(0, _PKG_DATADIR)
+elif os.path.isdir(os.path.join(_DEV_SRCDIR, "dirindex")):
+    sys.path.insert(0, _DEV_SRCDIR)
+
+import dirindex
+
+if _BUILD_VERSION and not _BUILD_VERSION.startswith("@"):
+    dirindex.__version__ = _BUILD_VERSION
+
+from dirindex.cli import main
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))

@@ -1,16 +1,115 @@
-# bash completion for dirindex
+# bash completion for dirindex and dirindex-update
 
 _dirindex()
 {
 	local cur prev words cword
 	_init_completion || return
 
-	if [[ $cur == -* ]]; then
-		COMPREPLY=($(compgen -W '--verbose --quiet --help --version' -- "$cur"))
+	local cmds="update locate du ncdu gdu baobab info version"
+	local global_opts="-d --db --database -v --verbose -q --quiet -h --help --version"
+
+	# Find the subcommand if already given
+	local cmd="" i=1
+	while [[ $i -lt $cword ]]; do
+		case "${words[i]}" in
+			-d|--db|--database)
+				((i += 2))
+				continue
+				;;
+			-*)
+				((i++))
+				continue
+				;;
+			*)
+				cmd="${words[i]}"
+				break
+				;;
+		esac
+	done
+
+	case "$prev" in
+		-d|--db|--database|-o|--output|--output-file)
+			_filedir
+			return
+			;;
+		--prune|-P|--prefix|--dir|--remove-root)
+			_filedir -d
+			return
+			;;
+		--graph-style)
+			COMPREPLY=($(compgen -W 'hash half-block eighth-block' -- "$cur"))
+			return
+			;;
+		--time-style)
+			COMPREPLY=($(compgen -W 'full-iso long-iso iso' -- "$cur"))
+			return
+			;;
+		--chart)
+			COMPREPLY=($(compgen -W 'rings treemap' -- "$cur"))
+			return
+			;;
+		-t|--type)
+			if [[ "$cmd" == "locate" ]]; then
+				COMPREPLY=($(compgen -W 'f d l' -- "$cur"))
+				return
+			fi
+			;;
+	esac
+
+	if [[ -z "$cmd" ]]; then
+		if [[ $cur == -* ]]; then
+			COMPREPLY=($(compgen -W "$global_opts" -- "$cur"))
+		else
+			COMPREPLY=($(compgen -W "$cmds" -- "$cur"))
+		fi
 		return
 	fi
 
-	_filedir
+	if [[ $cur == -* ]]; then
+		case "$cmd" in
+			update)
+				COMPREPLY=($(compgen -W '-d --db --database -x --one-file-system --exclude --prune --no-default-prunes -m --fast --mtime-skip -f --full --remove-root --vacuum -v --verbose -q --quiet -h --help --version' -- "$cur"))
+				;;
+			locate)
+				COMPREPLY=($(compgen -W '-d --db --database -b --basename -w --wholename -i --ignore-case -c --count -l --limit -0 --null -r --regexp --regex -e --existing -t --type -L --long --si -P --prefix --dir -h --help' -- "$cur"))
+				;;
+			du)
+				COMPREPLY=($(compgen -W '--db --database -a --all -s --summarize -d --max-depth -h --human-readable --si -b --bytes -k -m -B --block-size --apparent-size -c --total --time --time-style --files --count -S --separate-dirs -t --threshold -0 --null --sort --help' -- "$cur"))
+				;;
+			ncdu)
+				COMPREPLY=($(compgen -W '-d --db --database --si --apparent-size -e --extended --show-itemcount --show-mtime --show-percent --hide-graph --graph-style --sort --hide-hidden --group-directories-first --color -o --output -n --non-interactive -h --help' -- "$cur"))
+				;;
+			gdu)
+				COMPREPLY=($(compgen -W '--db --database -a --show-apparent-size -B --show-relative-size -C --show-item-count -M --show-mtime --si -H --no-hidden -c --no-color -n --non-interactive -s --summarize --no-prefix -o --output-file -h --help' -- "$cur"))
+				;;
+			baobab)
+				COMPREPLY=($(compgen -W '-d --db --database -a --apparent-size --si --chart -h --help' -- "$cur"))
+				;;
+			info)
+				COMPREPLY=($(compgen -W '-d --db --database --json --si -b --bytes -h --help' -- "$cur"))
+				;;
+		esac
+		return
+	fi
+
+	case "$cmd" in
+		update|du|ncdu|gdu|baobab)
+			_filedir -d
+			;;
+	esac
+}
+
+_dirindex_update()
+{
+	local cur prev words cword
+	_init_completion || return
+
+	if [[ $cur == -* ]]; then
+		COMPREPLY=($(compgen -W '-d --db --database -x --one-file-system --exclude --prune --no-default-prunes -m --fast --mtime-skip -f --full --remove-root --vacuum -v --verbose -q --quiet -h --help --version' -- "$cur"))
+		return
+	fi
+	_filedir -d
 }
 
 complete -F _dirindex dirindex
+complete -F _dirindex_update dirindex-update

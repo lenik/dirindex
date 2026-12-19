@@ -1,127 +1,103 @@
 # dirindex
 
-`dirindex` 是一个 Python + Meson 命令行应用项目模板。  
-`dirindex` 是此模板中的一个**示例应用**；同一仓库中可以继续添加更多应用。
+`dirindex` 用于对指定目录建立 **SQLite** 索引，结合 **FTS5 trigram** 实现极速文件名查找（参考 `plocate`），并预先统计每个目录的**磁盘占用（size）**、**表观大小（apparent-size）**、**文件与子目录数量**以及 **deep mtime**（当前目录及其所有后代中最大的 `mtime`）。
 
-## 仓库结构
+索引更新利用 `mtime` 进行增量更新；常用的磁盘统计工具（`du`、`ncdu`、`gdu`、`baobab`）可直接基于索引数据库瞬间展示结果，无需重新遍历文件系统。
 
-- `src/` - Python 源码（示例 `dirindex.py` 与共享辅助模块 `commons.py`）
-- `tests/` - Python 单元测试（`unittest`）
-- `debian/` - Debian 打包元数据
-- `po/` - gettext 翻译目录
-- `man/` - AsciiDoc man 页源文件（`man/*.adoc`）
-- `meson.build` - 安装、测试与辅助目标
+## 功能特性
 
-## 示例应用：`dirindex`
+- **SQLite + FTS5 trigram 文件查找**（`dirindex locate`）：支持子串、通配符（glob）与正则表达式查找，参数风格兼容 `plocate`（`-b`、`-w`、`-i`、`-c`、`-l`、`-0`、`-r/--regex`、`-e`、`-t`、`-L`、`-P`）。
+- **目录级预计算统计**：
+  - `size`（实际磁盘占用，`st_blocks * 512`）
+  - `apparent_size`（表观字节数，`st_size`）
+  - `file_count` 与 `dir_count`（递归文件数与子目录数）
+  - `deep_mtime`（目录自身及全部后代的 `max(mtime)`）
+- **基于 `mtime` 的增量更新**（`dirindex update` / `dirindex-update`）：
+  - 对未变化的文件与目录跳过 SQLite 与 FTS5 写入。
+  - `--fast`（`-m`）对 `mtime`/`ctime` 未变化的目录直接跳过 `scandir()`。
+  - 对已索引根目录下某个子目录执行更新时，自动向上汇总父目录统计。
+- **支持 setuid root 的 `dirindex-update`**：独立编译的 C 启动器，清理危险环境变量并以 `python3 -I` 隔离模式执行固定安装路径的索引脚本；若指定自定义 `-d/--db` 路径则立即永久降权为真实用户，仅在更新系统数据库 `/var/lib/dirindex/dirindex.db` 时保留 root 权限。
+- **基于索引的 `du`、`ncdu`、`gdu`、`baobab` 替代工具**：
+  - `dirindex du` — 模仿 GNU `du` 输出（支持 `--time` 显示 `deep_mtime`、`--apparent-size`、`-h`/`--si`、`-d`、`-s`、`-S`、`-t`、`--files` 等）。
+  - `dirindex ncdu` — 模仿 `ncdu` 的交互式 curses 终端界面，并支持导出 ncdu JSON（`-o`）。
+  - `dirindex gdu` — 模仿 `gdu` 的交互式界面与 `-n` 非交互模式。
+  - `dirindex baobab` — 基于 `tkinter` 的图形化空间分析器，支持环形旭日图（Rings）与矩形树图（Treemap）以及可排序目录树。
+  - `dirindex info` — 查看数据库元信息与各索引根目录统计（支持 `--json`）。
 
-`dirindex` 是一个类似 `cat` 的工具：
+## 用法示例
 
 ```bash
-dirindex [OPTION]... [FILE]...
+# 对指定目录建立或增量更新索引
+dirindex update /path/to/dir
+dirindex -d ~/my.db update /path/to/dir1 /path/to/dir2
+
+# 启用 --fast 跳过 mtime 未变化目录的 scandir
+dirindex update --fast /path/to/dir
+
+# 使用 SQLite FTS5 trigram 查找文件（参考 plocate）
+dirindex locate pattern
+dirindex locate -ib '*.py'
+dirindex locate -r 'src/.*\.c$'
+
+# 基于索引瞬时查看磁盘空间占用
+dirindex du -sh /path/to/dir
+dirindex du -d 1 -h --time --files /path/to/dir
+dirindex ncdu /path/to/dir
+dirindex gdu /path/to/dir
+dirindex gdu -n /path/to/dir
+dirindex baobab /path/to/dir
+
+# 查看数据库信息与版本
+dirindex info
+dirindex info --json
+dirindex version
 ```
 
-- 如果未提供 `FILE`，则从 `stdin` 读取。
-- 如果某个 `FILE` 为 `-`，则在该位置从 `stdin` 读取。
-- 输出写入 `stdout`。
+### 系统级 setuid root 索引更新
 
-支持的选项：
+当 `dirindex-update` 安装为 setuid root（`4755 root:root`）后，普通用户可直接触发系统数据库 `/var/lib/dirindex/dirindex.db` 的增量更新（可选配置文件 `/etc/dirindex.conf`）：
 
-- `-v`, `--verbose`
-- `-q`, `--quiet`
-- `-h`, `--help`
-- `--version`
+```bash
+dirindex-update
+```
+
+手动通过 Meson 启用 setuid root 安装：
+
+```bash
+meson setup /build -Dsetuid=true
+ninja -C /build
+sudo meson install -C /build
+```
 
 ## 构建与测试
 
-### 构建依赖（Debian 示例）
+### 构建依赖（Debian）
 
 ```bash
-sudo apt install meson ninja-build python3 gettext asciidoctor
+sudo apt install gcc meson ninja-build python3 python3-tk gettext asciidoctor
 ```
 
-### 配置并构建
-
-使用绝对构建目录 `/build`：
+### 配置、编译与单元测试
 
 ```bash
 meson setup /build
 ninja -C /build
+meson test -C /build -v
 ```
 
-### 运行测试
+### 安装与 Debian 打包
 
 ```bash
-meson test -C /build
-```
-
-Meson 通过 `python3 -m unittest discover` 执行 `tests/test_*.py`。
-
-## i18n（gettext）
-
-`dirindex` 使用 `po/` 下的 gettext 翻译文件（`*.po` 与生成的 `.mo` 文件）。
-
-Dirindex 风格建议 `po/LINGUAS` 至少包含：**ar bn de es fr hi id it ja ko pt ru sv
-ta te th tr ur vi zh_CN zh_TW**（英文为 msgid 源语言；`zh-cn`/`zh-tw` 对应
-`zh_CN`/`zh_TW`）。
-
-- 安装后运行时从系统 locale 目录加载翻译。
-- 开发态运行（`/build/dirindex`）若存在 `/build/po`，会优先使用项目内翻译资源。
-
-### 同步翻译词条
-
-使用 `posync` 从当前源码字符串同步词条：
-
-```bash
-ninja -C /build posync
-```
-
-`posync` 会：
-
-- 为 `po/LINGUAS` 中每种语言补齐缺失消息
-- 移除源码中已不再使用的废弃消息
-
-### 构建翻译文件
-
-```bash
-ninja -C /build
-```
-
-### 快速测试语言
-
-建议优先使用 `LANGUAGE=<lang>`，在开发环境中选择更稳定：
-
-```bash
-LANGUAGE=ja /build/dirindex -h
-LANGUAGE=zh_CN /build/dirindex -h
-```
-
-`LANG=<lang>.<encoding>` 是否生效取决于系统是否已生成对应 locale。
-
-## 安装 / 符号链接辅助命令
-
-常规安装：
-
-```bash
-meson install -C /build
-```
-
-调试符号链接工作流（在已配置的安装前缀下）：
-
-```bash
-ninja -C /build install-symlinks
-ninja -C /build uninstall-symlinks
-```
-
-## Debian 打包
-
-```bash
+sudo meson install -C /build
 dpkg-buildpackage -us -uc
 ```
+
+Debian 包会在 `debian/postinst` 中通过 `dpkg-statoverride` 自动为 `/usr/bin/dirindex-update` 配置 `4755 root:root` 权限。
 
 ## 许可证
 
 Copyright (C) 2026 Lenik <dirindex@bodz.net>
 
-采用 **AGPL-3.0-or-later** 许可。  
-本项目明确反对 AI 剥削与 AI 霸权，反对无脑 MIT 式许可证和政治愚蠢的 BSD 式许可证。  
-完整文本及项目补充条款见 `LICENSE`。
+采用 **AGPL-3.0-or-later** 许可协议。
+本项目明确反对 AI 剥削与 AI 霸权，并拒绝盲目的 MIT 风格许可与政治幼稚的 BSD 风格许可。
+完整许可条款与补充限制请参见 `LICENSE` 文件。
