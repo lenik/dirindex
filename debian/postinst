@@ -7,6 +7,11 @@ if [ "$1" = "configure" ]; then
     fi
     mkdir -p /var/lib/dirindex
     chmod 0755 /var/lib/dirindex
+
+    update-alternatives --install /usr/bin/locate locate /usr/bin/dirindex-locate 80 \
+        --slave /usr/bin/updatedb updatedb /usr/bin/dirindex-update \
+        --slave /usr/share/man/man1/locate.1.gz locate.1.gz /usr/share/man/man1/dirindex.1.gz \
+        --slave /usr/share/man/man1/updatedb.1.gz updatedb.1.gz /usr/share/man/man1/dirindex.1.gz
 fi
 
 #DEBHELPER#

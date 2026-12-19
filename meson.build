@@ -56,6 +56,7 @@ py_sources = files(
     'src/dirindex/indexer.py',
     'src/dirindex/info.py',
     'src/dirindex/locate.py',
+    'src/dirindex/progress.py',
     'src/dirindex/tui.py',
 )
 
@@ -76,6 +77,12 @@ dirindex_exe = configure_file(
     install: true,
     install_dir: bindir,
     install_mode: 'rwxr-xr-x',
+)
+
+install_symlink(
+    'dirindex-locate',
+    pointing_to: 'dirindex',
+    install_dir: bindir,
 )
 
 dirindex_update_entry = configure_file(
@@ -179,6 +186,7 @@ run_target(
             mandir="@3@"
             mkdir -p "$bindir" "$datadir/bash-completion/completions" "$mandir/man1"
             sudo ln -sfn "@BUILD_ROOT@/dirindex" "$bindir/dirindex"
+            sudo ln -sfn "@BUILD_ROOT@/dirindex" "$bindir/dirindex-locate"
             sudo ln -sfn "@BUILD_ROOT@/dirindex-update" "$bindir/dirindex-update"
             sudo ln -sfn "@BUILD_ROOT@/dirindex.1" "$mandir/man1/dirindex.1"
             sudo ln -sfn "@SOURCE_ROOT@/dirindex.bash" "$datadir/bash-completion/completions/dirindex"
@@ -196,7 +204,7 @@ run_target(
             bindir="@1@"
             datadir="@2@"
             mandir="@3@"
-            for p in "$bindir/dirindex" "$bindir/dirindex-update" "$mandir/man1/dirindex.1" "$datadir/bash-completion/completions/dirindex"
+            for p in "$bindir/dirindex" "$bindir/dirindex-locate" "$bindir/dirindex-update" "$mandir/man1/dirindex.1" "$datadir/bash-completion/completions/dirindex"
             do
                 if [ -L "$p" ]; then
                     sudo rm -f "$p"

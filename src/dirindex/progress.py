@@ -52,6 +52,20 @@ class ProgressReporter:
         self.last_draw = now
         self._draw(stats, path, now - self.t0)
 
+    def phase(self, message: str) -> None:
+        """Immediately display a phase message (e.g. loading cache, adopting root)."""
+        elapsed = _fmt_elapsed(time.monotonic() - self.t0)
+        line = f"{self.label}: {message} ({elapsed})"
+        if self.is_tty:
+            width = shutil.get_terminal_size((80, 24)).columns
+            self.stream.write(f"\r\033[K{line[: width - 1]}")
+            self.stream.flush()
+            self.drawn = True
+        else:
+            self.stream.write(f"{line}\n")
+            self.stream.flush()
+        self.last_draw = time.monotonic()
+
     def _summary(self, stats: Any, elapsed: float) -> str:
         return (
             f"{self.label}: {self.dirs:,} dirs, "

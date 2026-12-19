@@ -51,6 +51,7 @@ mkdir -p %{buildroot}%{_localstatedir}/lib/dirindex
 
 %files
 %{_bindir}/dirindex
+%{_bindir}/dirindex-locate
 %{_bindir}/dirindex-update
 %{_datadir}/dirindex/
 %{_datadir}/bash-completion/completions/dirindex

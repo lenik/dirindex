@@ -134,7 +134,8 @@ def _make_update_parser(prog: str) -> argparse.ArgumentParser:
         description="Incrementally update the dirindex SQLite database using mtime.",
     )
     p.add_argument("dirs", nargs="*", metavar="DIR", help="Directory path(s) to index or update")
-    p.add_argument("-d", "--db", "--database", dest="db", help="SQLite database path")
+    p.add_argument("-d", "--db", "--database", "-o", "--output", dest="db", help="SQLite database path")
+    p.add_argument("-U", "--database-root", action="append", default=[], metavar="DIR", help="Directory root to index (updatedb compatibility)")
     p.add_argument("-x", "--one-file-system", action="store_true", help="Stay on the same filesystem")
     p.add_argument("--exclude", action="append", default=[], metavar="PATTERN", help="Exclude entries matching glob pattern")
     p.add_argument("--prune", action="append", default=[], metavar="PATH", help="Prune directory path")
@@ -210,7 +211,7 @@ def _cmd_update(
             if not quiet:
                 print(f"Removed root {norm} ({format_count(n_del)} entries deleted)")
 
-        targets = list(ns.dirs)
+        targets = list(ns.database_root) + list(ns.dirs)
         conf_prunes: List[str] = []
         conf_excludes: List[str] = []
         conf_one_fs = False
@@ -332,12 +333,12 @@ def _open_ro_db(explicit_db: Optional[str], prog: str) -> Optional[DirIndexDB]:
         return None
 
 
-def _cmd_locate(args: Sequence[str], *, global_db: Optional[str]) -> int:
+def _cmd_locate(args: Sequence[str], *, global_db: Optional[str], prog: str = "dirindex locate") -> int:
     p = argparse.ArgumentParser(
-        prog="dirindex locate",
+        prog=prog,
         description="Search indexed paths using SQLite FTS5 trigram index (cf. plocate).",
     )
-    p.add_argument("patterns", nargs="+", metavar="PATTERN", help="Search pattern(s) (substring, glob, or regex)")
+    p.add_argument("patterns", nargs="*", metavar="PATTERN", help="Search pattern(s) (substring, glob, or regex)")
     p.add_argument("-d", "--db", "--database", dest="db", help="SQLite database path")
     p.add_argument("-b", "--basename", action="store_true", help="Match only the base name portion of paths")
     p.add_argument("-w", "--wholename", action="store_true", help="Match the whole path name (default)")
@@ -351,9 +352,16 @@ def _cmd_locate(args: Sequence[str], *, global_db: Optional[str]) -> int:
     p.add_argument("-L", "--long", action="store_true", help="Show type, disk usage, apparent size, deep mtime, and path")
     p.add_argument("--si", action="store_true", help="Use SI (base-1000) units with --long")
     p.add_argument("-P", "--prefix", "--dir", dest="prefix", help="Restrict results to entries under this directory")
+    p.add_argument("--version", action="store_true", help="Show version and exit")
     ns = p.parse_args(list(args))
 
-    db = _open_ro_db(ns.db or global_db, "dirindex locate")
+    if ns.version:
+        print_version(sys.stdout)
+        return 0
+    if not ns.patterns:
+        p.error("the following arguments are required: PATTERN")
+
+    db = _open_ro_db(ns.db or global_db, prog)
     if db is None:
         return 1
     try:
@@ -619,9 +627,22 @@ def _cmd_info(args: Sequence[str], *, global_db: Optional[str]) -> int:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    """Entry point for `dirindex`."""
+    """Entry point for `dirindex` (also supports locate/dirindex-locate and updatedb symlinks)."""
     raw_argv = list(sys.argv if argv is None else argv)
+    prog_name = os.path.basename(raw_argv[0]) if raw_argv else "dirindex"
     init_i18n(raw_argv[0] if raw_argv else "dirindex")
+
+    if prog_name in ("locate", "dirindex-locate"):
+        return _cmd_locate(raw_argv[1:], global_db=None, prog=prog_name)
+    if prog_name in ("updatedb", "dirindex-update"):
+        return _cmd_update(
+            raw_argv[1:],
+            global_db=None,
+            global_verbose=0,
+            global_quiet=False,
+            prog=prog_name,
+            allow_setuid_delegate=False,
+        )
 
     try:
         db_path, verbose, quiet, show_help, show_version, cmd, rest = _split_global_options(raw_argv[1:])

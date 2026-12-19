@@ -200,6 +200,39 @@ class DbAndIndexerTests(unittest.TestCase):
             db.optimize_and_vacuum()
             db.conn.execute("INSERT INTO entries_fts(entries_fts) VALUES('integrity-check')")
 
+    def test_adopt_descendant_root_preserves_entries_without_deleting(self) -> None:
+        with DirIndexDB(self.db_path) as db:
+            # First index only sub1 (simulating `dirindex update ~`)
+            DirectoryIndexer(db).index_path(str(self.tree / "sub1"))
+            future_ns = time.time_ns() + 10_000_000_000
+            db.conn.execute("UPDATE roots SET last_scan_ns = ?", (future_ns,))
+            db.conn.commit()
+
+            sub1_before = db.get_entry_by_path(os.path.realpath(self.tree / "sub1"))
+            assert sub1_before is not None
+
+            # Now index parent tree (simulating `dirindex update /home/`)
+            stats = DirectoryIndexer(db).index_path(str(self.tree))
+            self.assertEqual(stats.deleted, 0)
+            self.assertGreaterEqual(stats.dirs_skipped_fast, 2)  # sub1 and sub1/nested skipped!
+
+            # Only 1 root now, sub1 kept its exact entry id, and siblings were indexed
+            roots = db.get_roots()
+            self.assertEqual(len(roots), 1)
+            self.assertEqual(roots[0].path, os.path.realpath(self.tree))
+
+            sub1_after = db.get_entry_by_path(os.path.realpath(self.tree / "sub1"))
+            assert sub1_after is not None
+            self.assertEqual(sub1_after.id, sub1_before.id)
+
+            root_entry = db.get_entry_by_path(os.path.realpath(self.tree))
+            assert root_entry is not None
+            self.assertEqual(root_entry.file_count, 4)
+            self.assertEqual(root_entry.dir_count, 3)
+            self.assertEqual(root_entry.deep_mtime_ns, self.t_new * 1_000_000_000)
+
+            db.conn.execute("INSERT INTO entries_fts(entries_fts) VALUES('integrity-check')")
+
 
 if __name__ == "__main__":
     unittest.main()

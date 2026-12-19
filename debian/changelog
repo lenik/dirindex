@@ -16,6 +16,13 @@ dirindex (0.1.0) unstable; urgency=medium
   * Make directory mtime-skip the default incremental update mode with
     single-query directory cache preloading; add --check-files for
     thorough per-file stat
+  * Adopt existing descendant roots instead of deleting millions of FTS5
+    rows when indexing an ancestor directory; emit immediate --progress
+    phase messages
+  * Install dirindex-locate and register dirindex as a Debian update-
+    alternatives provider for locate/updatedb; support locate/updatedb
+    argv0 dispatch and -o/-U flags
+  * Include src/dirindex/progress.py in meson.build install list
 
  -- Lenik (谢继雷) <lenik@bodz.net>  Sat, 19 Dec 2026 22:16:28 +0800
 

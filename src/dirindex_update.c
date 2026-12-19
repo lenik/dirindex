@@ -40,13 +40,15 @@ static int has_custom_db_arg(int argc, char **argv) {
         if (strcmp(a, "--") == 0) {
             break;
         }
-        if (strcmp(a, "-d") == 0 || strcmp(a, "--db") == 0 || strcmp(a, "--database") == 0) {
+        if (strcmp(a, "-d") == 0 || strcmp(a, "--db") == 0 || strcmp(a, "--database") == 0 ||
+            strcmp(a, "-o") == 0 || strcmp(a, "--output") == 0) {
             return 1;
         }
-        if (strncmp(a, "--db=", 5) == 0 || strncmp(a, "--database=", 11) == 0) {
+        if (strncmp(a, "--db=", 5) == 0 || strncmp(a, "--database=", 11) == 0 ||
+            strncmp(a, "--output=", 9) == 0) {
             return 1;
         }
-        if (a[0] == '-' && a[1] == 'd' && a[2] != '\0') {
+        if (a[0] == '-' && (a[1] == 'd' || a[1] == 'o') && a[2] != '\0') {
             return 1;
         }
     }

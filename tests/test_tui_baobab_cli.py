@@ -135,6 +135,14 @@ class TuiBaobabAndCliTests(unittest.TestCase):
         self.assertEqual(cli_main(["dirindex", "-d", cli_db, "gdu", "-n", str(self.tree)]), 0)
         self.assertEqual(cli_main(["dirindex", "-d", cli_db, "info", "--json"]), 0)
 
+        # Verify locate / dirindex-locate and updatedb argv0 compatibility
+        self.assertEqual(cli_main(["dirindex-locate", "-d", cli_db, "-c", "clip.mp4"]), 0)
+        self.assertEqual(cli_main(["locate", "-d", cli_db, "-c", "app.py"]), 0)
+        self.assertEqual(cli_main(["locate", "--version"]), 0)
+        alt_db = str(self.tmp / "alt.db")
+        self.assertEqual(cli_main(["updatedb", "-q", "-o", alt_db, "-U", str(self.tree)]), 0)
+        self.assertEqual(cli_main(["locate", "-d", alt_db, "-c", "mod.py"]), 0)
+
     def test_compiled_dirindex_update_binary(self) -> None:
         build_dir = os.environ.get("DIRINDEX_BUILD_DIR")
         if not build_dir:

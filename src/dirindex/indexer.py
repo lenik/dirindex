@@ -142,9 +142,13 @@ class DirectoryIndexer:
                     return True
         return False
 
+    def _report_phase(self, msg: str) -> None:
+        if self.progress is not None and hasattr(self.progress, "phase"):
+            self.progress.phase(msg)
+
     def _log_warn(self, msg: str) -> None:
         if not self.quiet:
-            if self.progress is not None:
+            if self.progress is not None and hasattr(self.progress, "finish"):
                 self.progress.finish()
             print(f"dirindex: warning: {msg}", file=sys.stderr)
 
@@ -177,16 +181,28 @@ class DirectoryIndexer:
                     stats,
                 )
             else:
-                # Remove any narrower descendant roots that this root now supersedes
+                # Adopt any narrower descendant roots that this root now supersedes
+                # instead of deleting millions of FTS5 rows only to re-index them.
                 prefix = "/" if root_path == "/" else root_path + "/"
-                for existing in self.db.get_roots():
-                    if existing.path != root_path and existing.path.startswith(prefix):
-                        stats.deleted += self.db.delete_root(existing.id)
+                descendant_roots = [
+                    existing
+                    for existing in self.db.get_roots()
+                    if existing.path != root_path and existing.path.startswith(prefix)
+                ]
 
                 if enclosing is not None and enclosing.path == root_path:
                     root_id = enclosing.id
                     last_scan_ns = 0 if self.full_rescan else enclosing.last_scan_ns
                     existing_root_entry_id = enclosing.entry_id
+                elif descendant_roots:
+                    root_id, existing_root_entry_id, last_scan_ns = self._adopt_descendant_roots(
+                        root_path=root_path,
+                        root_st=root_st,
+                        prunes=prunes,
+                        descendant_roots=descendant_roots,
+                    )
+                    if self.full_rescan:
+                        last_scan_ns = 0
                 else:
                     cur = self.conn.execute(
                         """
@@ -205,6 +221,7 @@ class DirectoryIndexer:
                     row = None
 
                 if row is None:
+                    self._report_phase(f"scanning {root_path}")
                     entry_id, _agg = self._index_new_dir(
                         parent_id=None,
                         root_id=root_id,
@@ -220,6 +237,7 @@ class DirectoryIndexer:
                     )
                 else:
                     if self.fast_mtime_skip and not self.full_rescan:
+                        self._report_phase(f"loading directory cache for {root_path}")
                         self._preload_dir_children(root_id)
                     try:
                         self._update_existing_dir(
@@ -350,6 +368,109 @@ class DirectoryIndexer:
             f"SELECT {self._RAW_COLS} FROM entries WHERE parent_id = ?", (parent_id,)
         ).fetchall()
         return {r[2]: r for r in rows}
+
+    def _adopt_descendant_roots(
+        self,
+        *,
+        root_path: str,
+        root_st: os.stat_result,
+        prunes: Set[str],
+        descendant_roots: Sequence,
+    ) -> Tuple[int, int, int]:
+        """Reparent existing descendant roots under a new ancestor root without touching FTS5."""
+        if self.progress is not None:
+            names = ", ".join(r.path for r in descendant_roots[:3])
+            if len(descendant_roots) > 3:
+                names += f", +{len(descendant_roots) - 3} more"
+            self._report_phase(f"adopting existing root(s): {names}")
+
+        last_scan_ns = min((r.last_scan_ns for r in descendant_roots), default=0)
+        cur = self.conn.execute(
+            """
+            INSERT INTO roots(path, entry_id, last_scan_ns, last_duration_ms, prune_paths, one_file_system)
+            VALUES (?, NULL, ?, 0, ?, ?)
+            """,
+            (root_path, last_scan_ns, json.dumps(sorted(prunes)), int(self.one_file_system)),
+        )
+        new_root_id = int(cur.lastrowid)
+
+        # Insert placeholder entry for root_path with mtime_ns=0 so _update_existing_dir
+        # always runs scandir() on newly created ancestor directories to discover siblings.
+        def _insert_placeholder_dir(parent_id: Optional[int], dpath: str, st: os.stat_result) -> int:
+            dname = "/" if dpath == "/" else os.path.basename(dpath)
+            own_size = _stat_disk_size(st)
+            own_app = int(st.st_size)
+            cur_e = self.conn.execute(
+                """
+                INSERT INTO entries (
+                    parent_id, root_id, name, path, is_dir, ftype,
+                    mode, uid, gid, dev, ino, nlink,
+                    size, apparent_size, mtime_ns, ctime_ns,
+                    total_size, total_apparent_size, file_count, dir_count, deep_mtime_ns
+                ) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, 0, 0, 0)
+                """,
+                (
+                    parent_id,
+                    new_root_id,
+                    dname,
+                    dpath,
+                    FTYPE_DIR,
+                    st.st_mode,
+                    st.st_uid,
+                    st.st_gid,
+                    st.st_dev,
+                    st.st_ino,
+                    st.st_nlink,
+                    own_size,
+                    own_app,
+                    own_size,
+                    own_app,
+                ),
+            )
+            return int(cur_e.lastrowid)
+
+        root_entry_id = _insert_placeholder_dir(None, root_path, root_st)
+        self.conn.execute(
+            "UPDATE roots SET entry_id = ? WHERE id = ?", (root_entry_id, new_root_id)
+        )
+
+        path_to_id: Dict[str, int] = {root_path: root_entry_id}
+
+        def _ensure_chain(target_dir: str) -> int:
+            if target_dir in path_to_id:
+                return path_to_id[target_dir]
+            existing_row = self.conn.execute(
+                "SELECT id FROM entries WHERE path = ?", (target_dir,)
+            ).fetchone()
+            if existing_row is not None:
+                path_to_id[target_dir] = int(existing_row[0])
+                return path_to_id[target_dir]
+            parent_dir = os.path.dirname(target_dir)
+            parent_id = _ensure_chain(parent_dir)
+            st = os.lstat(target_dir)
+            eid = _insert_placeholder_dir(parent_id, target_dir, st)
+            path_to_id[target_dir] = eid
+            return eid
+
+        for cr in sorted(descendant_roots, key=lambda r: len(r.path)):
+            if cr.entry_id is None:
+                self.conn.execute("DELETE FROM roots WHERE id = ?", (cr.id,))
+                continue
+            parent_dir = os.path.dirname(cr.path)
+            parent_id = _ensure_chain(parent_dir)
+            # Reassign root_id & parent_id without touching name/path -> zero FTS5 triggers!
+            self.conn.execute(
+                "UPDATE entries SET root_id = ? WHERE root_id = ?",
+                (new_root_id, cr.id),
+            )
+            self.conn.execute(
+                "UPDATE entries SET parent_id = ? WHERE id = ?",
+                (parent_id, cr.entry_id),
+            )
+            self.conn.execute("DELETE FROM roots WHERE id = ?", (cr.id,))
+            path_to_id[cr.path] = cr.entry_id
+
+        return new_root_id, root_entry_id, last_scan_ns
 
     def _preload_dir_children(self, root_id: int) -> None:
         """Load all directory rows for a root in one sequential scan for fast mtime-skip."""
