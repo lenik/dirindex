@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import stat
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence, Set, Tuple
@@ -14,6 +15,28 @@ from typing import Dict, List, Optional, Sequence, Set, Tuple
 from .config import is_cachedir_tag_dir
 from .db import FTYPE_DIR, mode_to_ftype
 from .formatters import join_child_path
+
+
+def _has_surrogates(s: str) -> bool:
+    """Fast check for lone UTF-16 surrogates produced by OS surrogateescape."""
+    if s.isascii():
+        return False
+    try:
+        s.encode("utf-8")
+        return False
+    except UnicodeEncodeError:
+        return True
+
+
+def _safe_display_path(text: str) -> str:
+    """Convert any path/string (including surrogateescape non-UTF-8 bytes) to safe UTF-8 text."""
+    if not _has_surrogates(text):
+        return text
+    try:
+        raw = os.fsencode(text)
+        return raw.decode("utf-8", errors="backslashreplace")
+    except Exception:
+        return text.encode("utf-8", errors="backslashreplace").decode("ascii", errors="replace")
 
 
 @dataclass
@@ -399,6 +422,12 @@ class IndexerSqlMixin:
                 cpath = join_child_path(dir_path, cname)
                 if self._is_excluded(cname, cpath, prunes):
                     continue
+                if _has_surrogates(cname) or _has_surrogates(cpath):
+                    stats.errors += 1
+                    self._log_warn(
+                        f"{_safe_display_path(cpath)}: invalid UTF-8 filename (skipped)"
+                    )
+                    continue
                 try:
                     cst = dent.stat(follow_symlinks=False)
                 except OSError as exc:
@@ -466,17 +495,28 @@ class IndexerSqlMixin:
                         deep_mtime = cmtime
 
         if file_batch:
-            self.conn.executemany(
-                """
+            insert_sql = """
                 INSERT INTO entries (
                     parent_id, root_id, name, path, is_dir, ftype,
                     mode, uid, gid, dev, ino, nlink,
                     size, apparent_size, mtime_ns, ctime_ns,
                     total_size, total_apparent_size, file_count, dir_count, deep_mtime_ns
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                file_batch,
-            )
+                """
+            try:
+                self.conn.executemany(insert_sql, file_batch)
+            except (UnicodeError, sqlite3.Error):
+                # Fall back to per-row insertion so one bad entry logs its exact path and continues.
+                for row in file_batch:
+                    try:
+                        self.conn.execute(insert_sql, row)
+                    except (UnicodeError, sqlite3.Error) as exc:
+                        stats.errors += 1
+                        stats.added = max(0, stats.added - 1)
+                        total_size -= row[12]
+                        total_app -= row[13]
+                        file_count = max(0, file_count - 1)
+                        self._log_warn(f"{_safe_display_path(row[3])}: {exc} (skipped)")
 
         agg = _Agg(total_size, total_app, file_count, dir_count, deep_mtime)
         if agg.as_tuple() != placeholder.as_tuple():

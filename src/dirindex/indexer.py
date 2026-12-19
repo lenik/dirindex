@@ -8,6 +8,7 @@ from __future__ import annotations
 import fnmatch
 import json
 import os
+import sqlite3
 import stat
 import sys
 import time
@@ -17,7 +18,14 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 from .config import detect_mount_prunes, is_cachedir_tag_dir, parse_conf_file
 from .db import DirIndexDB, FTYPE_DIR, mode_to_ftype
 from .formatters import join_child_path, normalize_path
-from .indexer_ops import IndexStats, IndexerSqlMixin, _Agg, _stat_disk_size
+from .indexer_ops import (
+    IndexStats,
+    IndexerSqlMixin,
+    _Agg,
+    _has_surrogates,
+    _safe_display_path,
+    _stat_disk_size,
+)
 
 # Virtual filesystems auto-pruned when indexing '/' unless --no-default-prunes
 DEFAULT_ROOT_PRUNES = (
@@ -116,11 +124,14 @@ class DirectoryIndexer(IndexerSqlMixin):
         if not self.quiet:
             if self.progress is not None and hasattr(self.progress, "finish"):
                 self.progress.finish()
-            print(f"dirindex: warning: {msg}", file=sys.stderr)
+            safe = _safe_display_path(msg)
+            print(f"dirindex: warning: {safe}", file=sys.stderr)
 
     def index_path(self, target: str) -> IndexStats:
         """Index or incrementally update `target` directory."""
         root_path = normalize_path(target)
+        if _has_surrogates(root_path):
+            raise ValueError(f"Invalid UTF-8 path: {_safe_display_path(root_path)}")
         if not os.path.isdir(root_path):
             raise NotADirectoryError(f"Not a directory: {target}")
 
@@ -414,6 +425,12 @@ class DirectoryIndexer(IndexerSqlMixin):
                 cpath = join_child_path(dir_path, cname)
                 if self._is_excluded(cname, cpath, prunes):
                     continue
+                if _has_surrogates(cname) or _has_surrogates(cpath):
+                    stats.errors += 1
+                    self._log_warn(
+                        f"{_safe_display_path(cpath)}: invalid UTF-8 filename (skipped)"
+                    )
+                    continue
                 try:
                     cst = dent.stat(follow_symlinks=False)
                 except OSError as exc:
@@ -515,18 +532,23 @@ class DirectoryIndexer(IndexerSqlMixin):
                         cmtime = cst.st_mtime_ns
                         cftype = mode_to_ftype(cst.st_mode)
                         cagg = _Agg(csize, capp, 0, 0, cmtime)
-                        self._insert_entry(
-                            parent_id=dir_id,
-                            root_id=root_id,
-                            name=cname,
-                            path=cpath,
-                            is_dir=0,
-                            ftype=cftype,
-                            st=cst,
-                            size=csize,
-                            apparent_size=capp,
-                            agg=cagg,
-                        )
+                        try:
+                            self._insert_entry(
+                                parent_id=dir_id,
+                                root_id=root_id,
+                                name=cname,
+                                path=cpath,
+                                is_dir=0,
+                                ftype=cftype,
+                                st=cst,
+                                size=csize,
+                                apparent_size=capp,
+                                agg=cagg,
+                            )
+                        except (UnicodeError, sqlite3.Error) as exc:
+                            stats.errors += 1
+                            self._log_warn(f"{_safe_display_path(cpath)}: {exc} (skipped)")
+                            continue
                         stats.added += 1
                         total_size += csize
                         total_app += capp

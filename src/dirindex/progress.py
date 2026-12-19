@@ -5,10 +5,22 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import sys
 import time
 from typing import Any, Optional, TextIO
+
+
+def _safe_text(s: str) -> str:
+    """Make a path/string safe to write to a UTF-8 or locale stderr stream."""
+    if s.isascii():
+        return s
+    try:
+        s.encode("utf-8")
+        return s
+    except UnicodeEncodeError:
+        return os.fsencode(s).decode("utf-8", errors="backslashreplace")
 
 
 def _fmt_elapsed(seconds: float) -> str:
@@ -55,7 +67,7 @@ class ProgressReporter:
     def phase(self, message: str) -> None:
         """Immediately display a phase message (e.g. loading cache, adopting root)."""
         elapsed = _fmt_elapsed(time.monotonic() - self.t0)
-        line = f"{self.label}: {message} ({elapsed})"
+        line = f"{self.label}: {_safe_text(message)} ({elapsed})"
         if self.is_tty:
             width = shutil.get_terminal_size((80, 24)).columns
             self.stream.write(f"\r\033[K{line[: width - 1]}")
@@ -76,17 +88,18 @@ class ProgressReporter:
 
     def _draw(self, stats: Any, path: str, elapsed: float) -> None:
         head = self._summary(stats, elapsed)
+        safe_path = _safe_text(path)
         if self.is_tty:
             width = shutil.get_terminal_size((80, 24)).columns
             room = max(0, width - len(head) - 4)
-            tail = path if len(path) <= room else "..." + path[-max(0, room - 3):]
+            tail = safe_path if len(safe_path) <= room else "..." + safe_path[-max(0, room - 3):]
             line = f"{head}  {tail}" if room > 0 else head[: width - 1]
             # \r returns to column 0, \033[K clears the rest of the line.
             self.stream.write(f"\r\033[K{line[: width - 1]}")
             self.stream.flush()
             self.drawn = True
         else:
-            self.stream.write(f"{head}  {path}\n")
+            self.stream.write(f"{head}  {safe_path}\n")
             self.stream.flush()
 
     def finish(self) -> None:
