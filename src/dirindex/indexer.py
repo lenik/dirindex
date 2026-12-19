@@ -14,6 +14,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
+from .config import detect_mount_prunes, is_cachedir_tag_dir, parse_conf_file
 from .db import DirIndexDB, FTYPE_DIR, mode_to_ftype
 from .formatters import join_child_path, normalize_path
 
@@ -70,24 +71,7 @@ def _stat_disk_size(st: os.stat_result) -> int:
 
 def load_system_config(conf_path: str = "/etc/dirindex.conf") -> Dict[str, str]:
     """Load optional key=value config file (similar to /etc/updatedb.conf)."""
-    cfg: Dict[str, str] = {}
-    if not os.path.isfile(conf_path):
-        return cfg
-    try:
-        with open(conf_path, "r", encoding="utf-8") as fh:
-            for raw in fh:
-                line = raw.strip()
-                if not line or line.startswith("#") or "=" not in line:
-                    continue
-                k, v = line.split("=", 1)
-                k = k.strip().upper()
-                v = v.strip()
-                if len(v) >= 2 and v[0] == v[-1] and v[0] in ("'", '"'):
-                    v = v[1:-1]
-                cfg[k] = v
-    except OSError:
-        pass
-    return cfg
+    return parse_conf_file(conf_path)
 
 
 class DirectoryIndexer:
@@ -100,6 +84,9 @@ class DirectoryIndexer:
         one_file_system: bool = False,
         exclude_patterns: Sequence[str] = (),
         prune_paths: Sequence[str] = (),
+        prune_fs: Sequence[str] = (),
+        prune_bind_mounts: bool = False,
+        exclude_caches: bool = False,
         default_prunes: bool = True,
         fast_mtime_skip: bool = True,
         full_rescan: bool = False,
@@ -112,6 +99,9 @@ class DirectoryIndexer:
         self.one_file_system = one_file_system
         self.exclude_patterns = list(exclude_patterns)
         self.explicit_prunes: Set[str] = {normalize_path(p) for p in prune_paths if p}
+        self.prune_fs = list(prune_fs)
+        self.prune_bind_mounts = prune_bind_mounts
+        self.exclude_caches = exclude_caches
         self.default_prunes = default_prunes
         self.fast_mtime_skip = fast_mtime_skip
         self.full_rescan = full_rescan
@@ -126,8 +116,22 @@ class DirectoryIndexer:
         prunes = set(self.explicit_prunes)
         if self.default_prunes and root_path == "/":
             prunes.update(DEFAULT_ROOT_PRUNES)
-        # Never prune the target root itself
+        if self.prune_fs or self.prune_bind_mounts:
+            prunes.update(
+                detect_mount_prunes(
+                    prunefs=self.prune_fs,
+                    prune_bind_mounts=self.prune_bind_mounts,
+                )
+            )
+        # Never prune the target root itself or any ancestor of the target root
         prunes.discard(root_path)
+        anc = os.path.dirname(root_path)
+        while anc and anc != root_path:
+            prunes.discard(anc)
+            nxt = os.path.dirname(anc)
+            if nxt == anc:
+                break
+            anc = nxt
         return prunes
 
     def _is_excluded(self, name: str, full_path: str, prunes: Set[str]) -> bool:
@@ -669,6 +673,8 @@ class DirectoryIndexer:
                     continue
 
                 if stat.S_ISDIR(cst.st_mode):
+                    if self.exclude_caches and is_cachedir_tag_dir(cpath):
+                        continue
                     _cid, cagg = self._index_new_dir(
                         parent_id=dir_id,
                         root_id=root_id,
@@ -901,6 +907,9 @@ class DirectoryIndexer:
 
                 seen_names.add(cname)
                 new_is_dir = stat.S_ISDIR(cst.st_mode)
+                if new_is_dir and self.exclude_caches and is_cachedir_tag_dir(cpath):
+                    seen_names.discard(cname)
+                    continue
                 old_child = db_children.get(cname)
 
                 if old_child is not None and bool(old_child[3]) != new_is_dir:

@@ -14,15 +14,22 @@ _PKG_DATADIR = "@PKGDATADIR@"
 _DEV_SRCDIR = "@SRCDIR@"
 _BUILD_VERSION = "@VERSION@"
 
-if os.path.isdir(os.path.join(_HERE, "dirindex")):
+_IS_SETUID = os.geteuid() != os.getuid()
+_IN_BUILD_DIR = (not _IS_SETUID) and (os.path.realpath(_HERE) != os.path.realpath(_PKG_DATADIR))
+
+if _IN_BUILD_DIR and os.path.isdir(os.path.join(_DEV_SRCDIR, "dirindex")):
+    sys.path.insert(0, _DEV_SRCDIR)
+elif os.path.isdir(os.path.join(_HERE, "dirindex")):
     sys.path.insert(0, _HERE)
 elif os.path.isdir(os.path.join(_PKG_DATADIR, "dirindex")):
     sys.path.insert(0, _PKG_DATADIR)
-elif os.geteuid() == os.getuid() and os.path.isdir(os.path.join(_DEV_SRCDIR, "dirindex")):
+elif (not _IS_SETUID) and os.path.isdir(os.path.join(_DEV_SRCDIR, "dirindex")):
     sys.path.insert(0, _DEV_SRCDIR)
 
 import dirindex
+import dirindex.config
 
+dirindex.config.RUNNING_FROM_BUILD_DIR = _IN_BUILD_DIR
 if _BUILD_VERSION and not _BUILD_VERSION.startswith("@"):
     dirindex.__version__ = _BUILD_VERSION
 

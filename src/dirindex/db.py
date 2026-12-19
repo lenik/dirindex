@@ -13,9 +13,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, List, Optional, Sequence, Tuple
 
+from .config import (
+    DB_FILENAME,
+    RUNNING_FROM_BUILD_DIR,
+    SYSTEM_DATADIR,
+    ensure_cachedir_tag,
+    load_config,
+    user_datadir,
+)
+
 SCHEMA_VERSION = 1
 
-SYSTEM_DB_PATH = "/var/lib/dirindex/dirindex.db"
+SYSTEM_DB_PATH = os.path.join(SYSTEM_DATADIR, DB_FILENAME)
 
 # File type codes stored in entries.ftype
 FTYPE_REG = 0
@@ -104,12 +113,7 @@ class RootInfo:
 
 
 def user_db_path() -> str:
-    xdg = os.environ.get("XDG_CACHE_HOME")
-    if xdg:
-        base = Path(xdg)
-    else:
-        base = Path.home() / ".cache"
-    return str(base / "dirindex" / "dirindex.db")
+    return os.path.join(user_datadir(), DB_FILENAME)
 
 
 def resolve_db_path(
@@ -117,19 +121,21 @@ def resolve_db_path(
     *,
     for_write: bool = False,
     system_only: bool = False,
+    config_path: Optional[str] = None,
+    datadir: Optional[str] = None,
 ) -> str:
     """Resolve which SQLite database file to open.
 
     Priority:
-      1. system_only=True (setuid root mode) -> always SYSTEM_DB_PATH
+      1. system_only=True (setuid root mode) -> DATADIR from /etc/dirindex.conf (default /var/lib/dirindex)/dirindex.db
       2. explicit_db (-d / --db)
       3. DIRINDEX_DB environment variable
-      4. For writes: SYSTEM_DB_PATH if euid == 0, else user_db_path()
-      5. For reads: if euid == 0 -> SYSTEM_DB_PATH if exists else user_db_path();
-         else -> user_db_path() if exists else SYSTEM_DB_PATH (if exists) else user_db_path().
+      4. Configured DATADIR (from ~/.config/dirindex/dirindex.conf in build dir / user mode, or /etc/dirindex.conf)
+      5. For reads: if configured/user DB does not exist, fall back to system DB if it exists.
     """
     if system_only:
-        return SYSTEM_DB_PATH
+        sys_cfg = load_config(system_only=True)
+        return sys_cfg.db_path
     if explicit_db:
         return os.path.abspath(os.path.expanduser(explicit_db))
 
@@ -137,24 +143,35 @@ def resolve_db_path(
     if env_db:
         return os.path.abspath(os.path.expanduser(env_db))
 
-    is_root = hasattr(os, "geteuid") and os.geteuid() == 0
-    u_path = user_db_path()
+    if datadir:
+        cfg_db = os.path.join(os.path.abspath(os.path.expanduser(datadir)), DB_FILENAME)
+    else:
+        cfg = load_config(config_path, system_only=False)
+        cfg_db = cfg.db_path
 
     if for_write:
-        return SYSTEM_DB_PATH if is_root else u_path
+        return cfg_db
 
-    if is_root:
-        if os.path.exists(SYSTEM_DB_PATH):
-            return SYSTEM_DB_PATH
-        if os.path.exists(u_path):
-            return u_path
-        return SYSTEM_DB_PATH
+    if os.path.exists(cfg_db):
+        return cfg_db
 
-    if os.path.exists(u_path):
-        return u_path
-    if os.path.exists(SYSTEM_DB_PATH):
-        return SYSTEM_DB_PATH
-    return u_path
+    # Fallback between user DB and system DB for reads
+    sys_db = load_config(system_only=True).db_path
+    u_db = user_db_path()
+    is_root = hasattr(os, "geteuid") and os.geteuid() == 0
+
+    if not is_root or RUNNING_FROM_BUILD_DIR:
+        if os.path.exists(u_db):
+            return u_db
+        if os.path.exists(sys_db):
+            return sys_db
+        return cfg_db
+
+    if os.path.exists(sys_db):
+        return sys_db
+    if os.path.exists(u_db):
+        return u_db
+    return cfg_db
 
 
 SCHEMA_SQL = """
@@ -281,6 +298,8 @@ class DirIndexDB:
             parent = os.path.dirname(os.path.abspath(db_path))
             if parent:
                 os.makedirs(parent, exist_ok=True)
+                if os.path.basename(db_path) == DB_FILENAME:
+                    ensure_cachedir_tag(parent)
             self.conn = sqlite3.connect(db_path, timeout=60.0)
 
         self.conn.execute("PRAGMA foreign_keys = ON")

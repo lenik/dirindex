@@ -1,0 +1,14 @@
+[Unit]
+Description=Update the dirindex database incrementally
+ConditionACPower=true
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/dirindex-update -q
+IOSchedulingClass=idle
+Nice=19
+ProtectSystem=full
+ReadWritePaths=/var/lib/dirindex
+PrivateTmp=true
+PrivateNetwork=true
+NoNewPrivileges=true

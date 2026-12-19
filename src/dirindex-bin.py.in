@@ -10,14 +10,23 @@ import sys
 _PKG_DATADIR = "@PKGDATADIR@"
 _DEV_SRCDIR = "@SRCDIR@"
 _BUILD_VERSION = "@VERSION@"
+_HERE = os.path.dirname(os.path.realpath(__file__))
+_INSTALLED_BINDIR = "@BINDIR@"
 
-if os.path.isdir(os.path.join(_PKG_DATADIR, "dirindex")):
+# Detect running directly from a Meson build directory rather than an installed bindir.
+_IN_BUILD_DIR = os.path.realpath(_HERE) != os.path.realpath(_INSTALLED_BINDIR)
+
+if _IN_BUILD_DIR and os.path.isdir(os.path.join(_DEV_SRCDIR, "dirindex")):
+    sys.path.insert(0, _DEV_SRCDIR)
+elif os.path.isdir(os.path.join(_PKG_DATADIR, "dirindex")):
     sys.path.insert(0, _PKG_DATADIR)
 elif os.path.isdir(os.path.join(_DEV_SRCDIR, "dirindex")):
     sys.path.insert(0, _DEV_SRCDIR)
 
 import dirindex
+import dirindex.config
 
+dirindex.config.RUNNING_FROM_BUILD_DIR = _IN_BUILD_DIR
 if _BUILD_VERSION and not _BUILD_VERSION.startswith("@"):
     dirindex.__version__ = _BUILD_VERSION
 

@@ -70,12 +70,28 @@ dirindex info --json
 dirindex version
 ```
 
+### Configuration & periodic updates (cf. `plocate` / `updatedb.conf`)
+
+- **System configuration**: `/etc/dirindex.conf` (modeled on `/etc/updatedb.conf`),
+  configuring `DATADIR` (default `/var/lib/dirindex`), `ROOTS`, `PRUNE_BIND_MOUNTS`,
+  `PRUNEPATHS`, `PRUNENAMES`, `PRUNEFS`, `ONE_FILE_SYSTEM`, `EXCLUDE_CACHES`,
+  and `WORLD_READABLE`.
+- **User / build-dir configuration**: running from a Meson build directory or as
+  a non-root user automatically reads `~/.config/dirindex/dirindex.conf` and
+  defaults `DATADIR` to `~/.cache/dirindex` (run `dirindex config --init` to
+  scaffold one, or `dirindex config` to inspect effective settings).
+- **Periodic updates**: installs `/etc/cron.daily/dirindex` (runs with `flock`,
+  `ionice -c3`, `nice -n 19`, and `on_ac_power` check, auto-yielding when
+  systemd's timer is enabled) alongside `dirindex-update.service` and
+  `dirindex-update.timer`.
+- **Database safety**: creates `CACHEDIR.TAG` inside `DATADIR` and holds an
+  advisory `flock` (`<db>.lock`) during updates to prevent concurrent runs.
+
 ### System-wide setuid-root indexing
 
 When installed with setuid root on `dirindex-update` (`4755 root:root`):
 
 ```bash
-# Configure optional /etc/dirindex.conf (ROOTS, PRUNEPATHS, PRUNENAMES, ONE_FILE_SYSTEM)
 dirindex-update
 ```
 

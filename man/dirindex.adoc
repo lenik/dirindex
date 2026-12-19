@@ -112,6 +112,11 @@ Run the update again to continue.
   Show database location, file size, SQLite/FTS5 trigram status, entry counts,
   and per-root statistics. Supports `--json`, `--si`, and `-b`/`--bytes`.
 
+*config* [_OPTIONS_]::
+  Show the active configuration file, resolved `DATADIR` / database path, and
+  effective prune/root settings. Supports `--init` (write a template
+  `~/.config/dirindex/dirindex.conf`), `--force`, and `--json`.
+
 *version*::
   Output version and license information.
 
@@ -123,20 +128,33 @@ updates into `/var/lib/dirindex/dirindex.db`.
 
 When running with elevated privileges, *dirindex-update* strips dangerous
 environment variables, invokes Python in isolated mode (`python3 -I`) against
-the fixed installed entry script, and drops privileges irreversibly back to the
-real UID/GID if a custom `-d`/`--db` path is supplied.
+the fixed installed entry script, reads only `/etc/dirindex.conf`, and drops
+privileges irreversibly back to the real UID/GID if a custom `-d`/`--db`,
+`-o`/`--output`, or `-c`/`--config` path is supplied.
 
 == Files
 
+`/etc/dirindex.conf`::
+  System-wide configuration file (modeled on `/etc/updatedb.conf`). Supports
+  `DATADIR`, `ROOTS`, `PRUNE_BIND_MOUNTS`, `PRUNEPATHS`, `PRUNENAMES`,
+  `PRUNEFS`, `ONE_FILE_SYSTEM`, `EXCLUDE_CACHES`, and `WORLD_READABLE`.
+
+`${XDG_CONFIG_HOME:-~/.config}/dirindex/dirindex.conf`::
+  Per-user configuration file. Used automatically for unprivileged runs and
+  when executing directly from a Meson build directory.
+
 `/var/lib/dirindex/dirindex.db`::
-  Default system-wide index database.
+  Default system-wide index database (`DATADIR="/var/lib/dirindex"`).
 
 `${XDG_CACHE_HOME:-~/.cache}/dirindex/dirindex.db`::
-  Default per-user index database.
+  Default per-user / build-directory index database.
 
-`/etc/dirindex.conf`::
-  Optional key=value configuration file (`ROOTS`, `PRUNEPATHS`, `PRUNENAMES`,
-  `ONE_FILE_SYSTEM`) consulted when updating an empty system database.
+`/etc/cron.daily/dirindex`::
+  Daily cron job for periodic incremental updates (skipped automatically when
+  `dirindex-update.timer` is enabled under systemd, or when on battery power).
+
+`/usr/lib/systemd/system/dirindex-update.{service,timer}`::
+  Systemd service and daily timer units for periodic incremental updates.
 
 == See Also
 

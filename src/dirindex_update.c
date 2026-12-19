@@ -34,21 +34,22 @@
 #define DIRINDEX_UPDATE_ENTRY "/usr/share/dirindex/dirindex-update.py"
 #endif
 
-static int has_custom_db_arg(int argc, char **argv) {
+static int has_custom_db_or_conf_arg(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
         if (strcmp(a, "--") == 0) {
             break;
         }
         if (strcmp(a, "-d") == 0 || strcmp(a, "--db") == 0 || strcmp(a, "--database") == 0 ||
-            strcmp(a, "-o") == 0 || strcmp(a, "--output") == 0) {
+            strcmp(a, "-o") == 0 || strcmp(a, "--output") == 0 ||
+            strcmp(a, "-c") == 0 || strcmp(a, "--config") == 0) {
             return 1;
         }
         if (strncmp(a, "--db=", 5) == 0 || strncmp(a, "--database=", 11) == 0 ||
-            strncmp(a, "--output=", 9) == 0) {
+            strncmp(a, "--output=", 9) == 0 || strncmp(a, "--config=", 9) == 0) {
             return 1;
         }
-        if (a[0] == '-' && (a[1] == 'd' || a[1] == 'o') && a[2] != '\0') {
+        if (a[0] == '-' && (a[1] == 'd' || a[1] == 'o' || a[1] == 'c') && a[2] != '\0') {
             return 1;
         }
     }
@@ -69,7 +70,10 @@ static void sanitize_env_for_setuid(void) {
         "PYTHONCOERCECLOCALE",
         "PYTHONUTF8",
         "DIRINDEX_DB",
+        "DIRINDEX_CONF",
         "DIRINDEX_LOCALEDIR",
+        "XDG_CONFIG_HOME",
+        "XDG_CACHE_HOME",
         "LD_PRELOAD",
         "LD_LIBRARY_PATH",
         "LD_AUDIT",
@@ -105,7 +109,7 @@ int main(int argc, char **argv) {
 
     if (is_setuid) {
         sanitize_env_for_setuid();
-        if (has_custom_db_arg(argc, argv)) {
+        if (has_custom_db_or_conf_arg(argc, argv)) {
             /* Drop elevated privileges irreversibly for user-specified DB paths. */
             if (setgid(rgid) != 0 || setuid(ruid) != 0) {
                 fprintf(stderr, "dirindex-update: failed to drop privileges: %s\n", strerror(errno));

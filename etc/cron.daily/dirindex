@@ -1,0 +1,38 @@
+#!/bin/sh
+# Daily incremental update for dirindex (cf. /etc/cron.daily/plocate)
+
+set -e
+
+UPDATEDB=/usr/bin/dirindex-update
+
+# Skip if systemd is running and dirindex-update.timer is enabled.
+if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+    if systemctl is-enabled dirindex-update.timer >/dev/null 2>&1; then
+        exit 0
+    fi
+fi
+
+[ -x "$UPDATEDB" ] || exit 0
+
+# Skip when running on battery power.
+if command -v on_ac_power >/dev/null 2>&1; then
+    ON_BATTERY=0
+    on_ac_power >/dev/null 2>&1 || ON_BATTERY=$?
+    if [ "$ON_BATTERY" -eq 1 ]; then
+        exit 0
+    fi
+fi
+
+# See ionice(1).
+IONICE=
+if [ -x /usr/bin/ionice ] && /usr/bin/ionice -c3 true 2>/dev/null; then
+    IONICE="/usr/bin/ionice -c3"
+fi
+
+# See nocache(1).
+NOCACHE=
+if [ -x /usr/bin/nocache ]; then
+    NOCACHE="/usr/bin/nocache"
+fi
+
+flock --nonblock /run/dirindex.daily.lock $NOCACHE $IONICE nice -n 19 "$UPDATEDB" -q

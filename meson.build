@@ -36,6 +36,8 @@ datadir = prefix / get_option('datadir')
 pkgdatadir = datadir / meson.project_name()
 localedir = prefix / get_option('localedir')
 mandir = prefix / get_option('mandir')
+sysconfdir = get_option('sysconfdir')
+systemdunitdir = prefix / 'lib' / 'systemd' / 'system'
 pkgdocdir = datadir / 'doc' / meson.project_name()
 
 # Prefer system /usr/bin/python3 for the setuid-capable C launcher so setuid
@@ -49,6 +51,7 @@ py_sources = files(
     'src/dirindex/__main__.py',
     'src/dirindex/baobab.py',
     'src/dirindex/cli.py',
+    'src/dirindex/config.py',
     'src/dirindex/db.py',
     'src/dirindex/du.py',
     'src/dirindex/formatters.py',
@@ -66,6 +69,7 @@ install_data(
 )
 
 script_conf = configuration_data()
+script_conf.set('BINDIR', bindir)
 script_conf.set('PKGDATADIR', pkgdatadir)
 script_conf.set('SRCDIR', meson.project_source_root() / 'src')
 script_conf.set('VERSION', meson.project_version())
@@ -113,6 +117,25 @@ install_data(
     'dirindex.bash',
     install_dir: datadir / 'bash-completion' / 'completions',
     rename: 'dirindex',
+)
+
+install_data(
+    'etc/dirindex.conf',
+    install_dir: sysconfdir,
+)
+
+install_data(
+    'etc/cron.daily/dirindex',
+    install_dir: sysconfdir / 'cron.daily',
+    install_mode: 'rwxr-xr-x',
+)
+
+install_data(
+    [
+        'systemd/dirindex-update.service',
+        'systemd/dirindex-update.timer',
+    ],
+    install_dir: systemdunitdir,
 )
 
 install_data(

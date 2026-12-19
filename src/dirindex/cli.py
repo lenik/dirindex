@@ -6,22 +6,54 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import shutil
 import stat
 import sys
-from typing import List, Optional, Sequence, TextIO
+from typing import Iterator, List, Optional, Sequence, TextIO
 
 from . import __version__
+from .config import load_config, run_config_cmd
 from .db import DirIndexDB, SYSTEM_DB_PATH, resolve_db_path
 from .du import run_du
 from .formatters import format_count, format_size, normalize_path, parse_size_spec
 from .i18n import _, init_i18n
-from .indexer import DirectoryIndexer, load_system_config
+from .indexer import DirectoryIndexer
 from .info import run_info
 from .locate import run_locate
 from .progress import ProgressReporter
 from .tui import TuiOptions, run_tui
+
+
+@contextlib.contextmanager
+def _update_lock(db_path: str) -> Iterator[None]:
+    """Acquire an advisory flock on `<db_path>.lock` to prevent concurrent updates."""
+    lock_path = db_path + ".lock"
+    parent = os.path.dirname(os.path.abspath(lock_path))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    try:
+        import fcntl
+    except ImportError:
+        yield
+        return
+
+    fh = open(lock_path, "a+", encoding="utf-8")
+    try:
+        try:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise BlockingIOError(
+                f"another dirindex update is already running (lock held: {lock_path})"
+            )
+        yield
+    finally:
+        try:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+        except OSError:
+            pass
+        fh.close()
 
 
 def print_version(out: TextIO) -> None:
@@ -49,6 +81,7 @@ def print_main_help(out: TextIO) -> None:
             "and deep mtime).\n"
             "\n"
             "Global options:\n"
+            "  -c, --config PATH          configuration file path (env: DIRINDEX_CONF)\n"
             "  -d, --db, --database PATH  SQLite database path (env: DIRINDEX_DB)\n"
             "  -v, --verbose              increase verbosity (repeatable)\n"
             "  -q, --quiet                suppress non-error output\n"
@@ -63,6 +96,7 @@ def print_main_help(out: TextIO) -> None:
             "  gdu    [OPTS] [DIR]        fast disk usage viewer from index (cf. gdu)\n"
             "  baobab [OPTS] [DIR]        graphical disk usage analyzer from index (cf. baobab)\n"
             "  info   [OPTS]              display database information and indexed roots\n"
+            "  config [OPTS]              show effective configuration or initialize user config\n"
             "  version                    output version information\n"
             "\n"
             "Run 'dirindex COMMAND --help' for command-specific options.\n"
@@ -74,6 +108,7 @@ def print_main_help(out: TextIO) -> None:
 def _split_global_options(argv: Sequence[str]) -> Tuple_Global:
     """Parse global options appearing BEFORE the subcommand without swallowing subcommand flags."""
     db_path: Optional[str] = None
+    conf_path: Optional[str] = None
     verbose = 0
     quiet = False
     show_help = False
@@ -100,6 +135,17 @@ def _split_global_options(argv: Sequence[str]) -> Tuple_Global:
         elif arg in ("-q", "--quiet"):
             quiet = True
             i += 1
+        elif arg in ("-c", "--config"):
+            if i + 1 >= n:
+                raise ValueError(f"option {arg} requires a config file path")
+            conf_path = argv[i + 1]
+            i += 2
+        elif arg.startswith("--config="):
+            conf_path = arg.split("=", 1)[1]
+            i += 1
+        elif arg.startswith("-c") and len(arg) > 2:
+            conf_path = arg[2:]
+            i += 1
         elif arg in ("-d", "--db", "--database"):
             if i + 1 >= n:
                 raise ValueError(f"option {arg} requires a database path")
@@ -122,7 +168,7 @@ def _split_global_options(argv: Sequence[str]) -> Tuple_Global:
 
     cmd = argv[i] if i < n else None
     rest = list(argv[i + 1 :]) if i < n else []
-    return db_path, verbose, quiet, show_help, show_version, cmd, rest
+    return db_path, conf_path, verbose, quiet, show_help, show_version, cmd, rest
 
 
 Tuple_Global = tuple
@@ -134,12 +180,16 @@ def _make_update_parser(prog: str) -> argparse.ArgumentParser:
         description="Incrementally update the dirindex SQLite database using mtime.",
     )
     p.add_argument("dirs", nargs="*", metavar="DIR", help="Directory path(s) to index or update")
+    p.add_argument("-c", "--config", dest="config", help="Configuration file path (default: /etc/dirindex.conf or ~/.config/dirindex/dirindex.conf)")
     p.add_argument("-d", "--db", "--database", "-o", "--output", dest="db", help="SQLite database path")
     p.add_argument("-U", "--database-root", action="append", default=[], metavar="DIR", help="Directory root to index (updatedb compatibility)")
     p.add_argument("-x", "--one-file-system", action="store_true", help="Stay on the same filesystem")
     p.add_argument("--exclude", action="append", default=[], metavar="PATTERN", help="Exclude entries matching glob pattern")
+    p.add_argument("--exclude-caches", action="store_true", help="Skip directories containing a CACHEDIR.TAG file")
     p.add_argument("--prune", action="append", default=[], metavar="PATH", help="Prune directory path")
-    p.add_argument("--no-default-prunes", action="store_true", help="Do not auto-prune /proc, /sys, /dev, /run when indexing /")
+    p.add_argument("--no-default-prunes", action="store_true", help="Do not apply PRUNEPATHS / default virtual filesystem prunes")
+    p.add_argument("--no-prunefs", action="store_true", help="Do not apply PRUNEFS filesystem type prunes")
+    p.add_argument("--no-prune-bind-mounts", action="store_true", help="Do not prune duplicate bind mounts")
     p.add_argument("-m", "--fast", "--mtime-skip", dest="fast", action="store_true", help="Skip scandir() on directories whose mtime/ctime is unchanged (default)")
     p.add_argument("--check-files", action="store_true", help="Also stat regular files inside directories whose mtime is unchanged")
     p.add_argument("-f", "--full", action="store_true", help="Force full rescan ignoring cached mtime")
@@ -157,6 +207,7 @@ def _cmd_update(
     args: Sequence[str],
     *,
     global_db: Optional[str],
+    global_conf: Optional[str] = None,
     global_verbose: int,
     global_quiet: bool,
     prog: str = "dirindex update",
@@ -170,13 +221,20 @@ def _cmd_update(
         return 0
 
     explicit_db = ns.db or global_db
+    explicit_conf = ns.config or global_conf
     verbose = global_verbose + ns.verbose
     quiet = global_quiet or ns.quiet
 
     # If invoked as `dirindex update` (not directly as `dirindex-update`), and no custom DB
-    # was requested, and a setuid-root `dirindex-update` binary is installed alongside us,
+    # or config was requested, and a setuid-root `dirindex-update` binary is installed alongside us,
     # delegate to it so non-root users can trigger system DB updates seamlessly.
-    if allow_setuid_delegate and not explicit_db and not os.environ.get("DIRINDEX_DB"):
+    if (
+        allow_setuid_delegate
+        and not explicit_db
+        and not explicit_conf
+        and not os.environ.get("DIRINDEX_DB")
+        and not os.environ.get("DIRINDEX_CONF")
+    ):
         helper = shutil.which("dirindex-update")
         if helper:
             try:
@@ -186,139 +244,153 @@ def _cmd_update(
             except OSError:
                 pass
 
+    cfg = load_config(explicit_conf, system_only=bool(ns.system_db))
     db_path = resolve_db_path(
         explicit_db,
         for_write=True,
         system_only=bool(ns.system_db),
+        config_path=explicit_conf,
+        datadir=cfg.datadir,
     )
 
     try:
-        db = DirIndexDB(db_path, read_only=False)
+        lock_ctx = _update_lock(db_path)
+        lock_ctx.__enter__()
+    except BlockingIOError as exc:
+        print(f"{prog}: {exc}", file=sys.stderr)
+        return 1
     except OSError as exc:
-        print(f"{prog}: cannot open database {db_path}: {exc}", file=sys.stderr)
+        print(f"{prog}: cannot acquire lock for {db_path}: {exc}", file=sys.stderr)
         return 1
 
     try:
-        # Handle --remove-root requests first
-        for rem in ns.remove_root:
-            norm = normalize_path(rem)
-            r = db.get_root_by_path(norm)
-            if r is None:
-                print(f"{prog}: root not found in database: {norm}", file=sys.stderr)
-                return 1
-            with db.conn:
-                n_del = db.delete_root(r.id)
-            if not quiet:
-                print(f"Removed root {norm} ({format_count(n_del)} entries deleted)")
+        try:
+            db = DirIndexDB(db_path, read_only=False)
+        except OSError as exc:
+            print(f"{prog}: cannot open database {db_path}: {exc}", file=sys.stderr)
+            return 1
 
-        targets = list(ns.database_root) + list(ns.dirs)
-        conf_prunes: List[str] = []
-        conf_excludes: List[str] = []
-        conf_one_fs = False
+        try:
+            # Handle --remove-root requests first
+            for rem in ns.remove_root:
+                norm = normalize_path(rem)
+                r = db.get_root_by_path(norm)
+                if r is None:
+                    print(f"{prog}: root not found in database: {norm}", file=sys.stderr)
+                    return 1
+                with db.conn:
+                    n_del = db.delete_root(r.id)
+                if not quiet:
+                    print(f"Removed root {norm} ({format_count(n_del)} entries deleted)")
 
-        if not targets and not ns.remove_root:
-            existing_roots = db.get_roots()
-            if existing_roots:
-                targets = [r.path for r in existing_roots]
-            elif hasattr(os, "geteuid") and os.geteuid() == 0:
-                cfg = load_system_config()
-                roots_val = cfg.get("ROOTS", "/")
-                targets = [p for p in roots_val.split() if p]
-                conf_prunes = [p for p in cfg.get("PRUNEPATHS", "").split() if p]
-                conf_excludes = [p for p in cfg.get("PRUNENAMES", "").split() if p]
-                conf_one_fs = cfg.get("ONE_FILE_SYSTEM", "").lower() in ("1", "true", "yes")
-            else:
+            targets = list(ns.database_root) + list(ns.dirs)
+
+            if not targets and not ns.remove_root:
+                existing_roots = db.get_roots()
+                if existing_roots:
+                    targets = [r.path for r in existing_roots]
+                elif cfg.roots and (
+                    cfg.config_path is not None
+                    or (hasattr(os, "geteuid") and os.geteuid() == 0)
+                ):
+                    targets = list(cfg.roots)
+                else:
+                    print(
+                        f"{prog}: database has no indexed roots yet; specify directory path(s), e.g.:\n"
+                        f"  {prog} /path/to/dir",
+                        file=sys.stderr,
+                    )
+                    return 1
+
+            conf_prunes = [] if ns.no_default_prunes else list(cfg.prunepaths)
+            conf_prunefs = [] if ns.no_prunefs else list(cfg.prunefs)
+            conf_bind = False if ns.no_prune_bind_mounts else cfg.prune_bind_mounts
+
+            reporter = None
+            if ns.progress and not quiet:
+                reporter = ProgressReporter(sys.stderr, label=prog)
+
+            indexer = DirectoryIndexer(
+                db,
+                one_file_system=ns.one_file_system or cfg.one_file_system,
+                exclude_patterns=list(ns.exclude) + list(cfg.prunenames),
+                prune_paths=list(ns.prune) + conf_prunes,
+                prune_fs=conf_prunefs,
+                prune_bind_mounts=conf_bind,
+                exclude_caches=ns.exclude_caches or cfg.exclude_caches,
+                default_prunes=not ns.no_default_prunes,
+                fast_mtime_skip=not ns.check_files,
+                full_rescan=ns.full,
+                verbose=verbose,
+                quiet=quiet,
+                progress=reporter,
+            )
+
+            current = ""
+            try:
+                for target in targets:
+                    current = target
+                    try:
+                        st = indexer.index_path(target)
+                    except OSError as exc:
+                        if reporter is not None:
+                            reporter.finish()
+                        print(f"{prog}: {exc}", file=sys.stderr)
+                        return 1
+                    finally:
+                        if reporter is not None:
+                            reporter.finish()
+
+                    if not quiet:
+                        root_entry = db.get_entry_by_path(st.root_path)
+                        size_summary = ""
+                        if root_entry is not None:
+                            size_summary = (
+                                f" | {format_size(root_entry.total_size)} "
+                                f"({format_count(root_entry.file_count)} files, "
+                                f"{format_count(root_entry.dir_count)} dirs)"
+                            )
+                        fast_note = f", fast-skipped {st.dirs_skipped_fast}" if st.dirs_skipped_fast else ""
+                        print(
+                            f"Indexed {st.root_path} in {st.duration_ms} ms "
+                            f"(+{st.added} ~{st.updated} -{st.deleted}, "
+                            f"unchanged {st.dirs_unchanged}d/{st.files_unchanged}f{fast_note}"
+                            f"{', ' + str(st.errors) + ' errors' if st.errors else ''})"
+                            f"{size_summary}"
+                        )
+            except KeyboardInterrupt:
                 print(
-                    f"{prog}: database has no indexed roots yet; specify directory path(s), e.g.:\n"
-                    f"  {prog} /path/to/dir",
+                    f"\n{prog}: interrupted while indexing {current}. "
+                    "Its partial changes were rolled back, so the database is consistent; "
+                    "directories completed earlier remain indexed. Run again to continue.",
                     file=sys.stderr,
                 )
-                return 1
+                return 130
 
-        reporter = None
-        if ns.progress and not quiet:
-            reporter = ProgressReporter(sys.stderr, label=prog)
-
-        indexer = DirectoryIndexer(
-            db,
-            one_file_system=ns.one_file_system or conf_one_fs,
-            exclude_patterns=list(ns.exclude) + conf_excludes,
-            prune_paths=list(ns.prune) + conf_prunes,
-            default_prunes=not ns.no_default_prunes,
-            fast_mtime_skip=not ns.check_files,
-            full_rescan=ns.full,
-            verbose=verbose,
-            quiet=quiet,
-            progress=reporter,
-        )
-
-        current = ""
-        try:
-            for target in targets:
-                current = target
-                try:
-                    st = indexer.index_path(target)
-                except OSError as exc:
-                    if reporter is not None:
-                        reporter.finish()
-                    print(f"{prog}: {exc}", file=sys.stderr)
-                    return 1
-                finally:
-                    if reporter is not None:
-                        reporter.finish()
-
+            if ns.vacuum:
+                db.optimize_and_vacuum()
                 if not quiet:
-                    root_entry = db.get_entry_by_path(st.root_path)
-                    size_summary = ""
-                    if root_entry is not None:
-                        size_summary = (
-                            f" | {format_size(root_entry.total_size)} "
-                            f"({format_count(root_entry.file_count)} files, "
-                            f"{format_count(root_entry.dir_count)} dirs)"
-                        )
-                    fast_note = f", fast-skipped {st.dirs_skipped_fast}" if st.dirs_skipped_fast else ""
-                    print(
-                        f"Indexed {st.root_path} in {st.duration_ms} ms "
-                        f"(+{st.added} ~{st.updated} -{st.deleted}, "
-                        f"unchanged {st.dirs_unchanged}d/{st.files_unchanged}f{fast_note}"
-                        f"{', ' + str(st.errors) + ' errors' if st.errors else ''})"
-                        f"{size_summary}"
-                    )
-        except KeyboardInterrupt:
-            # The indexer runs each target inside one SQLite transaction, which is
-            # rolled back when the interrupt propagates. Targets that finished before
-            # this one were already committed.
-            print(
-                f"\n{prog}: interrupted while indexing {current}. "
-                "Its partial changes were rolled back, so the database is consistent; "
-                "directories completed earlier remain indexed. Run again to continue.",
-                file=sys.stderr,
-            )
-            return 130
+                    print(f"Optimized and vacuumed {db_path}")
 
-        if ns.vacuum:
-            db.optimize_and_vacuum()
-            if not quiet:
-                print(f"Optimized and vacuumed {db_path}")
-
-        # Ensure system DB is world-readable so normal users can query it
-        if ns.system_db and os.path.exists(db_path):
-            try:
-                os.chmod(db_path, 0o644)
-                for suffix in ("-wal", "-shm"):
-                    if os.path.exists(db_path + suffix):
-                        os.chmod(db_path + suffix, 0o644)
-            except OSError:
-                pass
-
+            # Ensure system DB is readable by local users if configured (WORLD_READABLE=yes)
+            if ns.system_db and cfg.world_readable and os.path.exists(db_path):
+                try:
+                    os.chmod(db_path, 0o644)
+                    for suffix in ("-wal", "-shm"):
+                        if os.path.exists(db_path + suffix):
+                            os.chmod(db_path + suffix, 0o644)
+                except OSError:
+                    pass
+        finally:
+            db.close()
     finally:
-        db.close()
+        lock_ctx.__exit__(None, None, None)
 
     return 0
 
 
-def _open_ro_db(explicit_db: Optional[str], prog: str) -> Optional[DirIndexDB]:
-    db_path = resolve_db_path(explicit_db, for_write=False)
+def _open_ro_db(explicit_db: Optional[str], prog: str, *, config_path: Optional[str] = None) -> Optional[DirIndexDB]:
+    db_path = resolve_db_path(explicit_db, for_write=False, config_path=config_path)
     try:
         return DirIndexDB(db_path, read_only=True)
     except FileNotFoundError:
@@ -333,7 +405,7 @@ def _open_ro_db(explicit_db: Optional[str], prog: str) -> Optional[DirIndexDB]:
         return None
 
 
-def _cmd_locate(args: Sequence[str], *, global_db: Optional[str], prog: str = "dirindex locate") -> int:
+def _cmd_locate(args: Sequence[str], *, global_db: Optional[str], global_conf: Optional[str] = None, prog: str = "dirindex locate") -> int:
     p = argparse.ArgumentParser(
         prog=prog,
         description="Search indexed paths using SQLite FTS5 trigram index (cf. plocate).",
@@ -361,7 +433,7 @@ def _cmd_locate(args: Sequence[str], *, global_db: Optional[str], prog: str = "d
     if not ns.patterns:
         p.error("the following arguments are required: PATTERN")
 
-    db = _open_ro_db(ns.db or global_db, prog)
+    db = _open_ro_db(ns.db or global_db, prog, config_path=global_conf)
     if db is None:
         return 1
     try:
@@ -387,7 +459,7 @@ def _cmd_locate(args: Sequence[str], *, global_db: Optional[str], prog: str = "d
         db.close()
 
 
-def _cmd_du(args: Sequence[str], *, global_db: Optional[str]) -> int:
+def _cmd_du(args: Sequence[str], *, global_db: Optional[str], global_conf: Optional[str] = None) -> int:
     p = argparse.ArgumentParser(
         prog="dirindex du",
         add_help=False,
@@ -442,7 +514,7 @@ def _cmd_du(args: Sequence[str], *, global_db: Optional[str]) -> int:
             print(f"dirindex du: invalid --threshold: {exc}", file=sys.stderr)
             return 2
 
-    db = _open_ro_db(ns.db or global_db, "dirindex du")
+    db = _open_ro_db(ns.db or global_db, "dirindex du", config_path=global_conf)
     if db is None:
         return 1
     try:
@@ -477,7 +549,7 @@ def _parse_sort_spec(spec: str) -> tuple:
     return spec, spec != "name"
 
 
-def _cmd_ncdu(args: Sequence[str], *, global_db: Optional[str]) -> int:
+def _cmd_ncdu(args: Sequence[str], *, global_db: Optional[str], global_conf: Optional[str] = None) -> int:
     p = argparse.ArgumentParser(
         prog="dirindex ncdu",
         description="Interactive ncurses disk usage viewer powered by dirindex DB (mimics ncdu).",
@@ -519,7 +591,7 @@ def _cmd_ncdu(args: Sequence[str], *, global_db: Optional[str]) -> int:
         export_json=ns.export_json,
     )
 
-    db = _open_ro_db(ns.db or global_db, "dirindex ncdu")
+    db = _open_ro_db(ns.db or global_db, "dirindex ncdu", config_path=global_conf)
     if db is None:
         return 1
     try:
@@ -528,7 +600,7 @@ def _cmd_ncdu(args: Sequence[str], *, global_db: Optional[str]) -> int:
         db.close()
 
 
-def _cmd_gdu(args: Sequence[str], *, global_db: Optional[str]) -> int:
+def _cmd_gdu(args: Sequence[str], *, global_db: Optional[str], global_conf: Optional[str] = None) -> int:
     p = argparse.ArgumentParser(
         prog="dirindex gdu",
         description="Fast disk usage viewer powered by dirindex DB (mimics gdu).",
@@ -568,7 +640,7 @@ def _cmd_gdu(args: Sequence[str], *, global_db: Optional[str]) -> int:
         export_json=ns.export_json,
     )
 
-    db = _open_ro_db(ns.db or global_db, "dirindex gdu")
+    db = _open_ro_db(ns.db or global_db, "dirindex gdu", config_path=global_conf)
     if db is None:
         return 1
     try:
@@ -577,7 +649,7 @@ def _cmd_gdu(args: Sequence[str], *, global_db: Optional[str]) -> int:
         db.close()
 
 
-def _cmd_baobab(args: Sequence[str], *, global_db: Optional[str]) -> int:
+def _cmd_baobab(args: Sequence[str], *, global_db: Optional[str], global_conf: Optional[str] = None) -> int:
     from .baobab import run_baobab
 
     p = argparse.ArgumentParser(
@@ -591,7 +663,7 @@ def _cmd_baobab(args: Sequence[str], *, global_db: Optional[str]) -> int:
     p.add_argument("--chart", choices=["rings", "treemap"], default="rings", help="Initial chart type")
     ns = p.parse_args(list(args))
 
-    db = _open_ro_db(ns.db or global_db, "dirindex baobab")
+    db = _open_ro_db(ns.db or global_db, "dirindex baobab", config_path=global_conf)
     if db is None:
         return 1
     try:
@@ -606,7 +678,7 @@ def _cmd_baobab(args: Sequence[str], *, global_db: Optional[str]) -> int:
         db.close()
 
 
-def _cmd_info(args: Sequence[str], *, global_db: Optional[str]) -> int:
+def _cmd_info(args: Sequence[str], *, global_db: Optional[str], global_conf: Optional[str] = None) -> int:
     p = argparse.ArgumentParser(
         prog="dirindex info",
         description="Display dirindex database metadata and indexed root statistics.",
@@ -617,13 +689,28 @@ def _cmd_info(args: Sequence[str], *, global_db: Optional[str]) -> int:
     p.add_argument("-b", "--bytes", action="store_true", help="Show exact byte counts")
     ns = p.parse_args(list(args))
 
-    db = _open_ro_db(ns.db or global_db, "dirindex info")
+    db = _open_ro_db(ns.db or global_db, "dirindex info", config_path=global_conf)
     if db is None:
         return 1
     try:
         return run_info(db, as_json=ns.json, si=ns.si, raw_bytes=ns.bytes)
     finally:
         db.close()
+
+
+def _cmd_config(args: Sequence[str], *, global_conf: Optional[str] = None) -> int:
+    p = argparse.ArgumentParser(
+        prog="dirindex config",
+        description="Show effective dirindex configuration or initialize user config.",
+    )
+    p.add_argument("-c", "--config", dest="config", help="Configuration file path")
+    p.add_argument("--init", action="store_true", help="Write a template ~/.config/dirindex/dirindex.conf")
+    p.add_argument("-f", "--force", action="store_true", help="Overwrite existing config when used with --init")
+    p.add_argument("--json", action="store_true", help="Output effective configuration as JSON")
+    ns = p.parse_args(list(args))
+
+    cfg = load_config(ns.config or global_conf)
+    return run_config_cmd(cfg, as_json=ns.json, init_user=ns.init, force=ns.force)
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -638,6 +725,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return _cmd_update(
             raw_argv[1:],
             global_db=None,
+            global_conf=None,
             global_verbose=0,
             global_quiet=False,
             prog=prog_name,
@@ -645,7 +733,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         )
 
     try:
-        db_path, verbose, quiet, show_help, show_version, cmd, rest = _split_global_options(raw_argv[1:])
+        db_path, conf_path, verbose, quiet, show_help, show_version, cmd, rest = _split_global_options(raw_argv[1:])
     except ValueError as exc:
         print(f"dirindex: {exc}", file=sys.stderr)
         print("Try 'dirindex --help' for more information.", file=sys.stderr)
@@ -662,27 +750,30 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if cmd == "version":
         print_version(sys.stdout)
         return 0
+    if cmd == "config":
+        return _cmd_config(rest, global_conf=conf_path)
     if cmd == "update":
         return _cmd_update(
             rest,
             global_db=db_path,
+            global_conf=conf_path,
             global_verbose=verbose,
             global_quiet=quiet,
             prog="dirindex update",
             allow_setuid_delegate=True,
         )
     if cmd == "locate":
-        return _cmd_locate(rest, global_db=db_path)
+        return _cmd_locate(rest, global_db=db_path, global_conf=conf_path)
     if cmd == "du":
-        return _cmd_du(rest, global_db=db_path)
+        return _cmd_du(rest, global_db=db_path, global_conf=conf_path)
     if cmd == "ncdu":
-        return _cmd_ncdu(rest, global_db=db_path)
+        return _cmd_ncdu(rest, global_db=db_path, global_conf=conf_path)
     if cmd == "gdu":
-        return _cmd_gdu(rest, global_db=db_path)
+        return _cmd_gdu(rest, global_db=db_path, global_conf=conf_path)
     if cmd == "baobab":
-        return _cmd_baobab(rest, global_db=db_path)
+        return _cmd_baobab(rest, global_db=db_path, global_conf=conf_path)
     if cmd == "info":
-        return _cmd_info(rest, global_db=db_path)
+        return _cmd_info(rest, global_db=db_path, global_conf=conf_path)
 
     print(f"dirindex: unknown command: {cmd}", file=sys.stderr)
     print("Try 'dirindex --help' for more information.", file=sys.stderr)

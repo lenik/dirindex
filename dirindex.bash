@@ -5,14 +5,14 @@ _dirindex()
 	local cur prev words cword
 	_init_completion || return
 
-	local cmds="update locate du ncdu gdu baobab info version"
-	local global_opts="-d --db --database -v --verbose -q --quiet -h --help --version"
+	local cmds="update locate du ncdu gdu baobab info config version"
+	local global_opts="-c --config -d --db --database -v --verbose -q --quiet -h --help --version"
 
 	# Find the subcommand if already given
 	local cmd="" i=1
 	while [[ $i -lt $cword ]]; do
 		case "${words[i]}" in
-			-d|--db|--database)
+			-c|--config|-d|--db|--database)
 				((i += 2))
 				continue
 				;;
@@ -28,7 +28,7 @@ _dirindex()
 	done
 
 	case "$prev" in
-		-d|--db|--database|-o|--output|--output-file)
+		-c|--config|-d|--db|--database|-o|--output|--output-file)
 			_filedir
 			return
 			;;
@@ -68,7 +68,10 @@ _dirindex()
 	if [[ $cur == -* ]]; then
 		case "$cmd" in
 			update)
-				COMPREPLY=($(compgen -W '-d --db --database -x --one-file-system --exclude --prune --no-default-prunes -m --fast --mtime-skip --check-files -f --full --remove-root --vacuum --progress -v --verbose -q --quiet -h --help --version' -- "$cur"))
+				COMPREPLY=($(compgen -W '-c --config -d --db --database -o --output -U --database-root -x --one-file-system --exclude --exclude-caches --prune --no-default-prunes --no-prunefs --no-prune-bind-mounts -m --fast --mtime-skip --check-files -f --full --remove-root --vacuum --progress -v --verbose -q --quiet -h --help --version' -- "$cur"))
+				;;
+			config)
+				COMPREPLY=($(compgen -W '-c --config --init -f --force --json -h --help' -- "$cur"))
 				;;
 			locate)
 				COMPREPLY=($(compgen -W '-d --db --database -b --basename -w --wholename -i --ignore-case -c --count -l --limit -0 --null -r --regexp --regex -e --existing -t --type -L --long --si -P --prefix --dir -h --help' -- "$cur"))

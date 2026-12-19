@@ -58,6 +58,10 @@ mkdir -p %{buildroot}%{_localstatedir}/lib/dirindex
 %{_mandir}/man1/dirindex.1*
 %{_datadir}/doc/%{name}/
 %{_datadir}/locale/*/LC_MESSAGES/dirindex.mo
+%config(noreplace) %{_sysconfdir}/dirindex.conf
+%{_sysconfdir}/cron.daily/dirindex
+%{_prefix}/lib/systemd/system/dirindex-update.service
+%{_prefix}/lib/systemd/system/dirindex-update.timer
 %dir %{_localstatedir}/lib/dirindex
 
 %changelog

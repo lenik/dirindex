@@ -56,9 +56,24 @@ dirindex info --json
 dirindex version
 ```
 
+### 配置文件与定时增量更新（参考 `plocate` / `updatedb.conf`）
+
+- **系统配置**：`/etc/dirindex.conf`（风格对齐 `/etc/updatedb.conf`），可配置
+  `DATADIR`（默认 `/var/lib/dirindex`）、`ROOTS`、`PRUNE_BIND_MOUNTS`、
+  `PRUNEPATHS`、`PRUNENAMES`、`PRUNEFS`、`ONE_FILE_SYSTEM`、`EXCLUDE_CACHES`、
+  `WORLD_READABLE`。
+- **用户 / 构建目录配置**：直接从 Meson 构建目录运行或普通用户运行时，自动读取
+  `~/.config/dirindex/dirindex.conf`，`DATADIR` 默认为 `~/.cache/dirindex`
+  （可用 `dirindex config --init` 生成模板，`dirindex config` 查看当前生效配置）。
+- **定时更新**：自动安装 `/etc/cron.daily/dirindex`（使用 `flock`、`ionice -c3`、
+  `nice -n 19` 与电源检测，若 systemd 启用了 `dirindex-update.timer` 则自动让位），
+  同时提供 `dirindex-update.service` 与 `dirindex-update.timer`。
+- **并发与缓存保护**：在 `DATADIR` 内自动创建标准 `CACHEDIR.TAG`，并在 `update`
+  期间通过 `<db>.lock` 文件锁防止并发写入冲突。
+
 ### 系统级 setuid root 索引更新
 
-当 `dirindex-update` 安装为 setuid root（`4755 root:root`）后，普通用户可直接触发系统数据库 `/var/lib/dirindex/dirindex.db` 的增量更新（可选配置文件 `/etc/dirindex.conf`）：
+当 `dirindex-update` 安装为 setuid root（`4755 root:root`）后，普通用户可直接触发系统数据库的增量更新：
 
 ```bash
 dirindex-update
