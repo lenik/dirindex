@@ -5,7 +5,7 @@ _dirindex()
 	local cur prev words cword
 	_init_completion || return
 
-	local cmds="update locate du ncdu gdu baobab info config version"
+	local cmds="update locate du dust duc ncdu gdu baobab gui info config version"
 	local global_opts="-c --config -d --db --database -v --verbose -q --quiet -h --help --version"
 
 	# Find the subcommand if already given
@@ -79,6 +79,12 @@ _dirindex()
 			du)
 				COMPREPLY=($(compgen -W '--db --database -a --all -s --summarize -d --max-depth -h --human-readable --si -b --bytes -k -m -B --block-size --apparent-size -c --total --time --time-style --files --count -S --separate-dirs -t --threshold -0 --null --sort --help' -- "$cur"))
 				;;
+			dust)
+				COMPREPLY=($(compgen -W '--db --database -d --depth -n --number-of-lines -p --full-paths -s --apparent-size -r --reverse -c --no-colors -C --force-colors --dim -b --no-percent-bars -B --bars-on-right -z --min-size -R --screen-reader --skip-total -f --filecount -i --ignore-hidden -e --filter -v --invert-filter -t --file-types -D --only-dir -F --only-file -w --terminal-width -o --output-format -j --output-json -m --filetime -h --help' -- "$cur"))
+				;;
+			duc)
+				COMPREPLY=($(compgen -W 'index info ls xml json graph ui gui help -h --help' -- "$cur"))
+				;;
 			ncdu)
 				COMPREPLY=($(compgen -W '-d --db --database --si --apparent-size -e --extended --show-itemcount --show-mtime --show-percent --hide-graph --graph-style --sort --hide-hidden --group-directories-first --color -o --output -n --non-interactive -h --help' -- "$cur"))
 				;;
@@ -88,6 +94,9 @@ _dirindex()
 			baobab)
 				COMPREPLY=($(compgen -W '-d --db --database -a --apparent-size --si --chart -h --help' -- "$cur"))
 				;;
+			gui)
+				COMPREPLY=($(compgen -W '-d --db --database -a --apparent-size --si --chart -l --levels --dark -h --help' -- "$cur"))
+				;;
 			info)
 				COMPREPLY=($(compgen -W '-d --db --database --json --si -b --bytes -h --help' -- "$cur"))
 				;;
@@ -96,7 +105,7 @@ _dirindex()
 	fi
 
 	case "$cmd" in
-		update|du|ncdu|gdu|baobab)
+		update|du|dust|duc|ncdu|gdu|baobab|gui)
 			_filedir -d
 			;;
 	esac

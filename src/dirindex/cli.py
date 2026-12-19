@@ -58,9 +58,12 @@ def print_main_help(out: TextIO) -> None:
             "  update [OPTS] [DIR...]     update the index incrementally (alias: dirindex-update)\n"
             "  locate [OPTS] PATTERN...   find files using SQLite FTS5 trigram search (cf. plocate)\n"
             "  du     [OPTS] [DIR...]     estimate file space usage from index (cf. GNU du)\n"
+            "  dust   [OPTS] [DIR...]     visual disk usage tree from index (cf. dust)\n"
+            "  duc    <SUBCMD> [OPTS]     duc-compatible disk usage commands (cf. duc)\n"
             "  ncdu   [OPTS] [DIR]        ncurses disk usage viewer from index (cf. ncdu)\n"
             "  gdu    [OPTS] [DIR]        fast disk usage viewer from index (cf. gdu)\n"
-            "  baobab [OPTS] [DIR]        graphical disk usage analyzer from index (cf. baobab)\n"
+            "  baobab [OPTS] [DIR]        graphical disk usage analyzer (Tk, cf. baobab)\n"
+            "  gui    [OPTS] [DIR]        graphical disk usage analyzer (wxWidgets)\n"
             "  info   [OPTS]              display database information and indexed roots\n"
             "  config [OPTS]              show effective configuration or initialize user config\n"
             "  version                    output version information\n"
@@ -539,12 +542,32 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return _cmd_locate(rest, global_db=db_path, global_conf=conf_path)
     if cmd == "du":
         return _cmd_du(rest, global_db=db_path, global_conf=conf_path)
+    if cmd == "dust":
+        from .dust import cmd_dust
+
+        return cmd_dust(rest, global_db=db_path, global_conf=conf_path, open_ro_db=_open_ro_db)
+    if cmd == "duc":
+        from .duc import cmd_duc
+
+        return cmd_duc(
+            rest,
+            global_db=db_path,
+            global_conf=conf_path,
+            global_verbose=verbose,
+            global_quiet=quiet,
+            open_ro_db=_open_ro_db,
+            cmd_update_fn=_cmd_update,
+        )
     if cmd == "ncdu":
         return _cmd_ncdu(rest, global_db=db_path, global_conf=conf_path)
     if cmd == "gdu":
         return _cmd_gdu(rest, global_db=db_path, global_conf=conf_path)
     if cmd == "baobab":
         return _cmd_baobab(rest, global_db=db_path, global_conf=conf_path)
+    if cmd == "gui":
+        from .gui import cmd_gui
+
+        return cmd_gui(rest, global_db=db_path, global_conf=conf_path, open_ro_db=_open_ro_db)
     if cmd == "info":
         return _cmd_info(rest, global_db=db_path, global_conf=conf_path)
 

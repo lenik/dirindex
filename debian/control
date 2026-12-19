@@ -14,7 +14,8 @@ Depends:
     ${shlibs:Depends},
     ${misc:Depends}
 Suggests:
-    python3-tk
+    python3-tk,
+    python3-wxgtk4.0
 Description: Directory indexer with SQLite trigram search and instant disk usage tools
  dirindex indexes specified directories into a SQLite database with an FTS5
  trigram index for fast filename search (similar to plocate) and precomputed

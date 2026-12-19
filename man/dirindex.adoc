@@ -90,6 +90,23 @@ Run the update again to continue.
   `--files`/`--count`, `-S`/`--separate-dirs`, `-t`/`--threshold` _SIZE_,
   `-0`/`--null`, and `--sort`.
 
+*dust* [_OPTIONS_] [_DIR_]...::
+  Mimic *dust*(1) using the precomputed index to render an instant visual
+  disk-usage tree with shaded percentage bars. Supports `-d`/`--depth` _N_,
+  `-n`/`--number-of-lines` _N_, `-p`/`--full-paths`, `-s`/`--apparent-size`,
+  `-r`/`--reverse`, `-c`/`--no-colors`, `-C`/`--force-colors`, `--dim`,
+  `-b`/`--no-percent-bars`, `-z`/`--min-size` _SIZE_, `-R`/`--screen-reader`,
+  `--skip-total`, `-f`/`--filecount`, `-i`/`--ignore-hidden`, `-e`/`--filter`,
+  `-v`/`--invert-filter`, `-t`/`--file-types`, `-D`/`--only-dir`,
+  `-F`/`--only-file`, `-w`/`--terminal-width`, `-o`/`--output-format`,
+  `-j`/`--output-json`, and `-m`/`--filetime`.
+
+*duc* _SUBCOMMAND_ [_OPTIONS_] [_ARGS_]::
+  Mimic *duc*(1) subcommands backed by the index database: `index`, `info`,
+  `ls` (`-a`, `-b`, `--si`, `--count`, `-F`, `-c`, `-D`, `--dirs-only`,
+  `--full-path`, `-g`, `-l`, `-n`, `-R`, `--ascii`), `xml`, `json`, `graph`
+  (sunburst SVG/HTML generation), `ui` (ncurses), and `gui` (wxWidgets).
+
 *ncdu* [_OPTIONS_] [_DIR_]::
   Interactive ncurses disk usage browser mimicking *ncdu*(1) from the index.
   Supports `--apparent-size`, `--si`, `-e`/`--extended`, `--show-itemcount`,
@@ -105,8 +122,16 @@ Run the update again to continue.
 
 *baobab* [_OPTIONS_] [_DIR_]::
   Graphical disk usage analyzer (Rings Sunburst + Squarified Treemap + sortable
-  folder list) powered by the index. Supports `-a`/`--apparent-size`, `--si`,
-  and `--chart` `{rings,treemap}`.
+  folder list, Tkinter) powered by the index. Supports `-a`/`--apparent-size`,
+  `--si`, and `--chart` `{rings,treemap}`.
+
+*gui* [_OPTIONS_] [_DIR_]::
+  wxWidgets (`wxPython`) graphical disk usage analyzer similar to Baobab,
+  featuring anti-aliased Sunburst Rings and Squarified Treemap charts,
+  clickable path breadcrumbs, instant substring filtering, sortable folder
+  list, context menu actions, and light/dark themes. Supports
+  `-a`/`--apparent-size`, `--si`, `--chart` `{rings,treemap}`, `-l`/`--levels`,
+  and `--dark`.
 
 *info* [_OPTIONS_]::
   Show database location, file size, SQLite/FTS5 trigram status, entry counts,

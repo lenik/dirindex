@@ -1,3 +1,18 @@
+dirindex (0.2.0) unstable; urgency=medium
+
+  * Handle invalid UTF-8 (surrogateescape) filenames during indexing
+    without aborting: report exact escaped path to stderr and continue;
+    add per-row fallback on batch insert errors
+  * Add dirindex dust subcommand mimicking dust (inverted/top-down tree,
+    shaded bars, file types, filters, JSON output)
+  * Add dirindex duc subcommand mimicking duc (index, info, ls, xml,
+    json, graph SVG/HTML, ui, gui)
+  * Add dirindex gui subcommand: Baobab-style wxWidgets (wxPython)
+    graphical disk usage analyzer with anti-aliased Rings and Treemap
+    charts
+
+ -- Lenik (谢继雷) <lenik@bodz.net>  Sat, 19 Dec 2026 23:50:11 +0800
+
 dirindex (0.1.0) unstable; urgency=medium
 
   * Implement SQLite + FTS5 trigram directory indexer and disk usage
