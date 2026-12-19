@@ -6,6 +6,11 @@ dirindex (0.1.0) unstable; urgency=medium
     file count, and deep mtime rollups
   * Add setuid-root capable C launcher dirindex-update and CLI commands
     (update, locate, du, ncdu, gdu, baobab, info, version)
+  * Add --progress to update: live status line with directories visited,
+    counts, elapsed time, and current directory (plain periodic lines
+    when not a terminal)
+  * Handle Ctrl+C during update cleanly: roll back the interrupted
+    directory, exit 130 with a message instead of a traceback
 
  -- Lenik (谢继雷) <lenik@bodz.net>  Sat, 19 Dec 2026 22:16:28 +0800
 

@@ -34,6 +34,9 @@ dirindex -d ~/my.db update /path/to/dir1 /path/to/dir2
 # 启用 --fast 跳过 mtime 未变化目录的 scandir
 dirindex update --fast /path/to/dir
 
+# 在标准错误上实时显示进度（当前目录、计数、耗时）
+dirindex update --progress /path/to/dir
+
 # 使用 SQLite FTS5 trigram 查找文件（参考 plocate）
 dirindex locate pattern
 dirindex locate -ib '*.py'

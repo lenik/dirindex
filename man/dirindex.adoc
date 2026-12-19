@@ -61,7 +61,17 @@ subcommands inspect large trees nearly instantaneously from the index.
   database (or configured in `/etc/dirindex.conf` when running as root).
   Supports `-x`/`--one-file-system`, `--exclude` _PATTERN_, `--prune` _PATH_,
   `--no-default-prunes`, `-m`/`--fast`/`--mtime-skip`, `-f`/`--full`,
-  `--remove-root` _DIR_, and `--vacuum`.
+  `--remove-root` _DIR_, `--vacuum`, and `--progress`. With `--progress`, a live
+  status line (directories visited, added/updated/deleted counts, elapsed time,
+  and current directory) is written to standard error; when standard error is
+  not a terminal, a plain line is printed every few seconds instead.
++
+Each _DIR_ is updated in a single SQLite transaction. Pressing *Ctrl+C* leaves
+the database consistent: the interrupted directory's partial changes are rolled
+back and directories completed earlier remain indexed; the command exits with
+status 130. Even if the process is killed outright (for example with *SIGKILL*),
+the database stays consistent, because uncommitted changes are never visible.
+Run the update again to continue.
 
 *locate* [_OPTIONS_] _PATTERN_...::
   Search indexed paths using the SQLite FTS5 trigram index (similar to

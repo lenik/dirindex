@@ -48,6 +48,9 @@ dirindex -d ~/my.db update /path/to/dir1 /path/to/dir2
 # Ultra-fast incremental update skipping unchanged directory mtimes
 dirindex update --fast /path/to/dir
 
+# Show live progress (current directory, counts, elapsed time) on stderr
+dirindex update --progress /path/to/dir
+
 # Search files with SQLite FTS5 trigram index (cf. plocate)
 dirindex locate pattern
 dirindex locate -ib '*.py'

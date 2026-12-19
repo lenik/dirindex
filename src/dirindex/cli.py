@@ -20,6 +20,7 @@ from .i18n import _, init_i18n
 from .indexer import DirectoryIndexer, load_system_config
 from .info import run_info
 from .locate import run_locate
+from .progress import ProgressReporter
 from .tui import TuiOptions, run_tui
 
 
@@ -142,6 +143,7 @@ def _make_update_parser(prog: str) -> argparse.ArgumentParser:
     p.add_argument("-f", "--full", action="store_true", help="Force full rescan ignoring cached mtime")
     p.add_argument("--remove-root", action="append", default=[], metavar="DIR", help="Remove an indexed root from the database")
     p.add_argument("--vacuum", action="store_true", help="Optimize FTS5 index and VACUUM SQLite database after update")
+    p.add_argument("--progress", action="store_true", help="Show live progress (current directory, counts, elapsed time) on stderr")
     p.add_argument("-v", "--verbose", action="count", default=0, help="Increase verbosity")
     p.add_argument("-q", "--quiet", action="store_true", help="Suppress summary output")
     p.add_argument("--system-db", action="store_true", help=argparse.SUPPRESS)
@@ -231,6 +233,10 @@ def _cmd_update(
                 )
                 return 1
 
+        reporter = None
+        if ns.progress and not quiet:
+            reporter = ProgressReporter(sys.stderr, label=prog)
+
         indexer = DirectoryIndexer(
             db,
             one_file_system=ns.one_file_system or conf_one_fs,
@@ -241,32 +247,52 @@ def _cmd_update(
             full_rescan=ns.full,
             verbose=verbose,
             quiet=quiet,
+            progress=reporter,
         )
 
-        for target in targets:
-            try:
-                st = indexer.index_path(target)
-            except OSError as exc:
-                print(f"{prog}: {exc}", file=sys.stderr)
-                return 1
+        current = ""
+        try:
+            for target in targets:
+                current = target
+                try:
+                    st = indexer.index_path(target)
+                except OSError as exc:
+                    if reporter is not None:
+                        reporter.finish()
+                    print(f"{prog}: {exc}", file=sys.stderr)
+                    return 1
+                finally:
+                    if reporter is not None:
+                        reporter.finish()
 
-            if not quiet:
-                root_entry = db.get_entry_by_path(st.root_path)
-                size_summary = ""
-                if root_entry is not None:
-                    size_summary = (
-                        f" | {format_size(root_entry.total_size)} "
-                        f"({format_count(root_entry.file_count)} files, "
-                        f"{format_count(root_entry.dir_count)} dirs)"
+                if not quiet:
+                    root_entry = db.get_entry_by_path(st.root_path)
+                    size_summary = ""
+                    if root_entry is not None:
+                        size_summary = (
+                            f" | {format_size(root_entry.total_size)} "
+                            f"({format_count(root_entry.file_count)} files, "
+                            f"{format_count(root_entry.dir_count)} dirs)"
+                        )
+                    fast_note = f", fast-skipped {st.dirs_skipped_fast}" if st.dirs_skipped_fast else ""
+                    print(
+                        f"Indexed {st.root_path} in {st.duration_ms} ms "
+                        f"(+{st.added} ~{st.updated} -{st.deleted}, "
+                        f"unchanged {st.dirs_unchanged}d/{st.files_unchanged}f{fast_note}"
+                        f"{', ' + str(st.errors) + ' errors' if st.errors else ''})"
+                        f"{size_summary}"
                     )
-                fast_note = f", fast-skipped {st.dirs_skipped_fast}" if st.dirs_skipped_fast else ""
-                print(
-                    f"Indexed {st.root_path} in {st.duration_ms} ms "
-                    f"(+{st.added} ~{st.updated} -{st.deleted}, "
-                    f"unchanged {st.dirs_unchanged}d/{st.files_unchanged}f{fast_note}"
-                    f"{', ' + str(st.errors) + ' errors' if st.errors else ''})"
-                    f"{size_summary}"
-                )
+        except KeyboardInterrupt:
+            # The indexer runs each target inside one SQLite transaction, which is
+            # rolled back when the interrupt propagates. Targets that finished before
+            # this one were already committed.
+            print(
+                f"\n{prog}: interrupted while indexing {current}. "
+                "Its partial changes were rolled back, so the database is consistent; "
+                "directories completed earlier remain indexed. Run again to continue.",
+                file=sys.stderr,
+            )
+            return 130
 
         if ns.vacuum:
             db.optimize_and_vacuum()

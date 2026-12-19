@@ -12,7 +12,7 @@ import stat
 import sys
 import time
 from dataclasses import dataclass
-from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from .db import DirIndexDB, FTYPE_DIR, mode_to_ftype
 from .formatters import join_child_path, normalize_path
@@ -105,6 +105,7 @@ class DirectoryIndexer:
         full_rescan: bool = False,
         verbose: int = 0,
         quiet: bool = False,
+        progress: Optional[Any] = None,
     ) -> None:
         self.db = db
         self.conn = db.conn
@@ -116,6 +117,8 @@ class DirectoryIndexer:
         self.full_rescan = full_rescan
         self.verbose = verbose
         self.quiet = quiet
+        # Optional ProgressReporter (see progress.py); called once per visited directory.
+        self.progress = progress
 
     def _effective_prunes(self, root_path: str) -> Set[str]:
         prunes = set(self.explicit_prunes)
@@ -487,6 +490,8 @@ class DirectoryIndexer:
         )
         stats.added += 1
         stats.dirs_scanned += 1
+        if self.progress is not None:
+            self.progress.tick(stats, dir_path)
 
         total_size = own_size
         total_app = own_app
@@ -622,6 +627,8 @@ class DirectoryIndexer:
         own_app = int(st.st_size)
         own_mtime = st.st_mtime_ns
         own_ctime = st.st_ctime_ns
+        if self.progress is not None:
+            self.progress.tick(stats, dir_path)
 
         old_agg = _Agg(
             existing_row[15],
