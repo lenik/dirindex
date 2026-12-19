@@ -129,9 +129,10 @@ class IndexerSqlMixin:
         ).fetchone()
 
     def _fetch_dir_by_path_raw(self, path: str) -> Optional[Tuple]:
-        return self.conn.execute(
-            f"SELECT {self._RAW_COLS} FROM dirs WHERE path = ?", (path,)
-        ).fetchone()
+        did = self.db.resolve_dir_id(path)
+        if did is None:
+            return None
+        return self._fetch_dir_raw(did)
 
     def _fetch_dir_files_blob(self, dir_id: int) -> Optional[bytes]:
         row = self.conn.execute(
@@ -177,16 +178,16 @@ class IndexerSqlMixin:
             cur_e = self.conn.execute(
                 """
                 INSERT INTO dirs (
-                    parent_id, root_id, name, path,
+                    parent_id, root_id, name,
                     mode, uid, gid, dev, ino, nlink,
                     size, apparent_size, mtime_ns, ctime_ns,
                     total_size, total_apparent_size, file_count, dir_count, deep_mtime_ns,
                     direct_file_size, direct_file_apparent, direct_file_count, direct_file_mtime_ns,
                     files_blob
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, 0, 0, 0, 0, 0, 0, 0, NULL)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, 0, 0, 0, 0, 0, 0, 0, NULL)
                 """,
                 (
-                    parent_id, new_root_id, dname, dpath,
+                    parent_id, new_root_id, dname,
                     st.st_mode, st.st_uid, st.st_gid, st.st_dev, st.st_ino, st.st_nlink,
                     own_size, own_app, own_size, own_app,
                 ),
@@ -205,12 +206,10 @@ class IndexerSqlMixin:
         def _ensure_chain(target_dir: str) -> int:
             if target_dir in path_to_id:
                 return path_to_id[target_dir]
-            existing_row = self.conn.execute(
-                "SELECT id FROM dirs WHERE path = ?", (target_dir,)
-            ).fetchone()
-            if existing_row is not None:
-                path_to_id[target_dir] = int(existing_row[0])
-                return path_to_id[target_dir]
+            existing_id = self.db.resolve_dir_id(target_dir)
+            if existing_id is not None:
+                path_to_id[target_dir] = existing_id
+                return existing_id
             parent_dir = os.path.dirname(target_dir)
             parent_id = _ensure_chain(parent_dir)
             st = os.lstat(target_dir)
@@ -225,8 +224,15 @@ class IndexerSqlMixin:
             parent_dir = os.path.dirname(cr.path)
             parent_id = _ensure_chain(parent_dir)
             self.conn.execute(
-                "UPDATE dirs SET root_id = ? WHERE root_id = ?",
-                (new_root_id, cr.id),
+                """
+                WITH RECURSIVE sub(id) AS (
+                    SELECT id FROM dirs WHERE id = ?
+                    UNION ALL
+                    SELECT d.id FROM dirs d JOIN sub ON d.parent_id = sub.id
+                )
+                UPDATE dirs SET root_id = ? WHERE id IN (SELECT id FROM sub)
+                """,
+                (cr.entry_id, new_root_id),
             )
             self.conn.execute(
                 "UPDATE dirs SET parent_id = ? WHERE id = ?",
@@ -306,16 +312,16 @@ class IndexerSqlMixin:
         cur = self.conn.execute(
             """
             INSERT INTO dirs (
-                parent_id, root_id, name, path,
+                parent_id, root_id, name,
                 mode, uid, gid, dev, ino, nlink,
                 size, apparent_size, mtime_ns, ctime_ns,
                 total_size, total_apparent_size, file_count, dir_count, deep_mtime_ns,
                 direct_file_size, direct_file_apparent, direct_file_count, direct_file_mtime_ns,
                 files_blob
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 0, NULL)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 0, NULL)
             """,
             (
-                parent_id, root_id, name, path,
+                parent_id, root_id, name,
                 st.st_mode, st.st_uid, st.st_gid, st.st_dev, st.st_ino, st.st_nlink,
                 size, apparent_size, st.st_mtime_ns, st.st_ctime_ns,
                 agg.total_size, agg.total_apparent_size, agg.file_count,

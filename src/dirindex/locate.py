@@ -264,15 +264,16 @@ def locate_entries(
         if ft is None:
             raise ValueError(f"Unknown file type filter: {file_type!r} (expected f, d, or l)")
 
-    where: List[str] = []
-    params: List[object] = []
-
+    norm_prefix: Optional[str] = None
+    prefix_slash: Optional[str] = None
     if prefix:
         norm_prefix = normalize_path(prefix)
         if norm_prefix != "/":
-            where.append("(d.path = ? OR d.path LIKE ? ESCAPE '\\')")
-            escaped_p = norm_prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-            params.extend([norm_prefix, escaped_p + "/%"])
+            prefix_slash = norm_prefix + "/"
+
+    want_dirs = ft is None or ft == FTYPE_DIR
+    want_files = ft is None or ft != FTYPE_DIR
+    yielded = 0
 
     if fts_expr is not None:
         sql = (
@@ -280,48 +281,88 @@ def locate_entries(
             f"JOIN dirs_fts f ON f.rowid = d.id "
             f"WHERE dirs_fts MATCH ?"
         )
-        query_params: List[object] = [fts_expr]
-        if where:
-            sql += " AND " + " AND ".join(where)
-            query_params.extend(params)
-        sql += " ORDER BY d.path"
-    else:
-        sql = f"SELECT {_DIR_COLS_D_WITH_BLOB} FROM dirs d"
-        query_params = []
-        if where:
-            sql += " WHERE " + " AND ".join(where)
-            query_params.extend(params)
-        sql += " ORDER BY d.path"
+        path_cache: dict = {}
+        root_paths = db._root_entry_paths()
+        cur = db.conn.execute(sql, (fts_expr,))
+        for row in cur:
+            dpath = db.get_dir_path(row[0], cache=path_cache, root_paths=root_paths)
+            if dpath is None:
+                continue
+            if prefix_slash is not None and dpath != norm_prefix and not dpath.startswith(prefix_slash):
+                continue
 
-    cur = db.conn.execute(sql, query_params)
-    yielded = 0
-    want_dirs = ft is None or ft == FTYPE_DIR
-    want_files = ft is None or ft != FTYPE_DIR
+            if want_dirs:
+                dir_entry = _dir_row_to_entry(row, dpath)
+                target = dir_entry.name if basename else dir_entry.path
+                if all(m(target) for m in matchers):
+                    if not existing_only or os.path.lexists(dir_entry.path):
+                        yield dir_entry
+                        yielded += 1
+                        if limit is not None and yielded >= limit:
+                            return
 
-    for row in cur:
-        if want_dirs:
-            dir_entry = _dir_row_to_entry(row)
-            target = dir_entry.name if basename else dir_entry.path
-            if all(m(target) for m in matchers):
-                if not existing_only or os.path.lexists(dir_entry.path):
-                    yield dir_entry
+            if want_files and row[19]:
+                for fe in unpack_dir_file_entries(row, dpath):
+                    if ft is not None and fe.ftype != ft:
+                        continue
+                    target = fe.name if basename else fe.path
+                    if not all(m(target) for m in matchers):
+                        continue
+                    if existing_only and not os.path.lexists(fe.path):
+                        continue
+                    yield fe
                     yielded += 1
                     if limit is not None and yielded >= limit:
                         return
+    else:
+        # Fallback for short (<3 char) or alternation patterns: walk roots (or prefix subtree) via CTE.
+        seeds: List[tuple] = []
+        if norm_prefix is not None and norm_prefix != "/":
+            pid = db.resolve_dir_id(norm_prefix)
+            if pid is not None:
+                seeds.append((pid, norm_prefix))
+        else:
+            for r in db.get_roots():
+                if r.entry_id is not None:
+                    seeds.append((r.entry_id, r.path))
 
-        if want_files and row[20]:
-            for fe in unpack_dir_file_entries(row):
-                if ft is not None and fe.ftype != ft:
-                    continue
-                target = fe.name if basename else fe.path
-                if not all(m(target) for m in matchers):
-                    continue
-                if existing_only and not os.path.lexists(fe.path):
-                    continue
-                yield fe
-                yielded += 1
-                if limit is not None and yielded >= limit:
-                    return
+        for seed_id, seed_path in seeds:
+            sql = f"""
+                WITH RECURSIVE tree(id, path) AS (
+                    SELECT id, ? FROM dirs WHERE id = ?
+                    UNION ALL
+                    SELECT d.id,
+                           CASE WHEN tree.path = '/' THEN '/' || d.name ELSE tree.path || '/' || d.name END
+                    FROM dirs d JOIN tree ON d.parent_id = tree.id
+                )
+                SELECT {_DIR_COLS_D_WITH_BLOB}, tree.path
+                FROM dirs d JOIN tree ON d.id = tree.id
+            """
+            for row in db.conn.execute(sql, (seed_path, seed_id)):
+                dpath = row[-1]
+                if want_dirs:
+                    dir_entry = _dir_row_to_entry(row, dpath)
+                    target = dir_entry.name if basename else dir_entry.path
+                    if all(m(target) for m in matchers):
+                        if not existing_only or os.path.lexists(dir_entry.path):
+                            yield dir_entry
+                            yielded += 1
+                            if limit is not None and yielded >= limit:
+                                return
+
+                if want_files and row[19]:
+                    for fe in unpack_dir_file_entries(row, dpath):
+                        if ft is not None and fe.ftype != ft:
+                            continue
+                        target = fe.name if basename else fe.path
+                        if not all(m(target) for m in matchers):
+                            continue
+                        if existing_only and not os.path.lexists(fe.path):
+                            continue
+                        yield fe
+                        yielded += 1
+                        if limit is not None and yielded >= limit:
+                            return
 
 
 def run_locate(

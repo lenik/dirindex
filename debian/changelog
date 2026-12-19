@@ -8,6 +8,11 @@ dirindex (0.3.0) unstable; urgency=medium
   * Prefer local build-dir dirindex-update.py when running non-setuid
     ./build/dirindex-update; optimize dirindex du with dirs_only fast
     path
+  * Drop redundant dirs.path column and idx_dirs_root in favor of
+    UNIQUE(parent_id, name) and CTE path reconstruction (full 14.6M-
+    entry filesystem DB reduced from 17.7 GB to 736 MiB)
+  * Add dirindex.migrate module for fast streaming v1-to-v2 database
+    migration
 
  -- Lenik (谢继雷) <lenik@bodz.net>  Sun, 20 Dec 2026 01:30:14 +0800
 

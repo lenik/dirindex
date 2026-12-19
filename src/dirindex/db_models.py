@@ -183,7 +183,6 @@ CREATE TABLE IF NOT EXISTS dirs (
     parent_id INTEGER REFERENCES dirs(id) ON DELETE CASCADE,
     root_id INTEGER NOT NULL REFERENCES roots(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
-    path TEXT NOT NULL UNIQUE,
     mode INTEGER NOT NULL,
     uid INTEGER NOT NULL,
     gid INTEGER NOT NULL,
@@ -203,11 +202,9 @@ CREATE TABLE IF NOT EXISTS dirs (
     direct_file_apparent INTEGER NOT NULL DEFAULT 0,
     direct_file_count INTEGER NOT NULL DEFAULT 0,
     direct_file_mtime_ns INTEGER NOT NULL DEFAULT 0,
-    files_blob BLOB
+    files_blob BLOB,
+    UNIQUE(parent_id, name)
 );
-
-CREATE INDEX IF NOT EXISTS idx_dirs_parent ON dirs(parent_id);
-CREATE INDEX IF NOT EXISTS idx_dirs_root ON dirs(root_id);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS dirs_fts USING fts5(
     txt,
@@ -218,8 +215,9 @@ CREATE VIRTUAL TABLE IF NOT EXISTS dirs_fts USING fts5(
 );
 """
 
+# 19 columns (no redundant `path` column — reconstructed from parent_id + name)
 _DIR_COLS = (
-    "id, parent_id, root_id, name, path, mode, uid, gid, "
+    "id, parent_id, root_id, name, mode, uid, gid, "
     "dev, ino, nlink, size, apparent_size, mtime_ns, ctime_ns, "
     "total_size, total_apparent_size, file_count, dir_count, deep_mtime_ns"
 )
@@ -229,14 +227,14 @@ _DIR_COLS_WITH_BLOB = _DIR_COLS + ", files_blob"
 _DIR_COLS_D_WITH_BLOB = _DIR_COLS_D + ", d.files_blob"
 
 
-def _dir_row_to_entry(row: Tuple) -> Entry:
+def _dir_row_to_entry(row: Tuple, path: str) -> Entry:
     return Entry(
-        id=row[0], parent_id=row[1], root_id=row[2], name=row[3], path=row[4],
-        is_dir=True, ftype=FTYPE_DIR, mode=row[5], uid=row[6], gid=row[7],
-        dev=row[8], ino=row[9], nlink=row[10], size=row[11], apparent_size=row[12],
-        mtime_ns=row[13], ctime_ns=row[14], total_size=row[15],
-        total_apparent_size=row[16], file_count=row[17], dir_count=row[18],
-        deep_mtime_ns=row[19],
+        id=row[0], parent_id=row[1], root_id=row[2], name=row[3], path=path,
+        is_dir=True, ftype=FTYPE_DIR, mode=row[4], uid=row[5], gid=row[6],
+        dev=row[7], ino=row[8], nlink=row[9], size=row[10], apparent_size=row[11],
+        mtime_ns=row[12], ctime_ns=row[13], total_size=row[14],
+        total_apparent_size=row[15], file_count=row[16], dir_count=row[17],
+        deep_mtime_ns=row[18],
     )
 
 
@@ -254,14 +252,14 @@ def _file_record_to_entry(
     )
 
 
-def unpack_dir_file_entries(dir_row_with_blob: Tuple) -> List[Entry]:
+def unpack_dir_file_entries(dir_row_with_blob: Tuple, dir_path: str) -> List[Entry]:
     """Unpack all child file Entry objects from a `_DIR_COLS_WITH_BLOB` row."""
-    blob = dir_row_with_blob[20]
+    blob = dir_row_with_blob[19]
     if not blob:
         return []
-    dir_id, root_id, dir_path = dir_row_with_blob[0], dir_row_with_blob[2], dir_row_with_blob[4]
+    dir_id, root_id = dir_row_with_blob[0], dir_row_with_blob[2]
     records = unpack_files_blob(
-        dir_row_with_blob[6], dir_row_with_blob[7], dir_row_with_blob[8], dir_row_with_blob[13], blob
+        dir_row_with_blob[5], dir_row_with_blob[6], dir_row_with_blob[7], dir_row_with_blob[12], blob
     )
     return [
         _file_record_to_entry(dir_id, root_id, dir_path, idx, rec)

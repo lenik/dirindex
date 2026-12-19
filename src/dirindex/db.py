@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Lenik <dirindex@bodz.net>
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""SQLite database schema v2 (directory-block + detail=none FTS5) and query layer."""
+"""SQLite database schema v2 (directory-block + pathless dirs + detail=none FTS5)."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import os
 import sqlite3
 import stat
 import sys
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from .blob import build_dir_fts_text
 from .config import DB_FILENAME, ensure_cachedir_tag
@@ -42,34 +42,15 @@ from .db_models import (
     unpack_dir_file_entries,
     user_db_path,
 )
+from .formatters import join_child_path
 
 __all__ = [
-    "DirIndexDB",
-    "Entry",
-    "FTYPE_BLK",
-    "FTYPE_CHR",
-    "FTYPE_DIR",
-    "FTYPE_FIFO",
-    "FTYPE_NAMES",
-    "FTYPE_OTHER",
-    "FTYPE_REG",
-    "FTYPE_SOCK",
-    "FTYPE_SYMLINK",
-    "LegacySchemaError",
-    "RootInfo",
-    "SCHEMA_SQL",
-    "SCHEMA_VERSION",
-    "SYSTEM_DB_PATH",
-    "_DIR_COLS",
-    "_DIR_COLS_D",
-    "_DIR_COLS_D_WITH_BLOB",
-    "_DIR_COLS_WITH_BLOB",
-    "_dir_row_to_entry",
-    "_file_record_to_entry",
-    "mode_to_ftype",
-    "resolve_db_path",
-    "unpack_dir_file_entries",
-    "user_db_path",
+    "DirIndexDB", "Entry", "FTYPE_BLK", "FTYPE_CHR", "FTYPE_DIR", "FTYPE_FIFO",
+    "FTYPE_NAMES", "FTYPE_OTHER", "FTYPE_REG", "FTYPE_SOCK", "FTYPE_SYMLINK",
+    "LegacySchemaError", "RootInfo", "SCHEMA_SQL", "SCHEMA_VERSION", "SYSTEM_DB_PATH",
+    "_DIR_COLS", "_DIR_COLS_D", "_DIR_COLS_D_WITH_BLOB", "_DIR_COLS_WITH_BLOB",
+    "_dir_row_to_entry", "_file_record_to_entry", "mode_to_ftype", "resolve_db_path",
+    "unpack_dir_file_entries", "user_db_path",
 ]
 
 
@@ -196,7 +177,75 @@ class DirIndexDB:
     def __exit__(self, exc_type, exc, tb) -> None:
         self.close()
 
-    # -- FTS5 helpers (explicit management for contentless detail=none dirs_fts) --
+    # -- Path reconstruction & resolution (without storing redundant dirs.path) --
+
+    def _root_entry_paths(self) -> Dict[int, str]:
+        return {
+            int(r[0]): r[1]
+            for r in self.conn.execute(
+                "SELECT entry_id, path FROM roots WHERE entry_id IS NOT NULL"
+            ).fetchall()
+        }
+
+    def get_dir_path(
+        self,
+        dir_id: int,
+        cache: Optional[Dict[int, str]] = None,
+        root_paths: Optional[Dict[int, str]] = None,
+    ) -> Optional[str]:
+        """Reconstruct full path for `dir_id` by walking parent_id up to its root."""
+        if cache is not None and dir_id in cache:
+            return cache[dir_id]
+        chain: List[Tuple[int, str]] = []
+        cur_id: Optional[int] = dir_id
+        base_path: Optional[str] = None
+        while cur_id is not None:
+            if cache is not None and cur_id in cache:
+                base_path = cache[cur_id]
+                break
+            row = self.conn.execute(
+                "SELECT parent_id, name FROM dirs WHERE id = ?", (cur_id,)
+            ).fetchone()
+            if row is None:
+                return None
+            pid, name = row
+            if pid is None:
+                rp = root_paths if root_paths is not None else self._root_entry_paths()
+                base_path = rp.get(cur_id, name)
+                if cache is not None:
+                    cache[cur_id] = base_path
+                break
+            chain.append((cur_id, name))
+            cur_id = pid
+        if base_path is None:
+            return None
+        cur_path = base_path
+        for cid, cname in reversed(chain):
+            cur_path = join_child_path(cur_path, cname)
+            if cache is not None:
+                cache[cid] = cur_path
+        return cur_path
+
+    def resolve_dir_id(self, path: str) -> Optional[int]:
+        """Resolve a normalized directory path to its `dirs.id` via UNIQUE(parent_id, name)."""
+        r = self.find_enclosing_root(path)
+        if r is None or r.entry_id is None:
+            return None
+        if path == r.path:
+            return r.entry_id
+        rel = path[1:] if r.path == "/" else path[len(r.path) + 1 :]
+        cur_id = r.entry_id
+        for part in rel.split("/"):
+            row = self.conn.execute(
+                "SELECT id FROM dirs WHERE parent_id = ? AND name = ?",
+                (cur_id, part),
+            ).fetchone()
+            if row is None:
+                return None
+            cur_id = int(row[0])
+        return cur_id
+
+    # -- FTS5 helpers --
 
     def fts_insert(self, dir_id: int, dir_path: str, files_blob: Optional[bytes]) -> None:
         txt = build_dir_fts_text(dir_path, files_blob)
@@ -289,31 +338,34 @@ class DirIndexDB:
 
     def delete_root(self, root_id: int) -> int:
         """Delete a root and all its directories (cleaning up dirs_fts)."""
-        rows = self.conn.execute(
-            "SELECT id, path, files_blob, direct_file_count FROM dirs WHERE root_id = ?",
-            (root_id,),
-        ).fetchall()
+        row = self.conn.execute(
+            "SELECT entry_id, path FROM roots WHERE id = ?", (root_id,)
+        ).fetchone()
         deleted = 0
-        for did, dpath, fblob, fcnt in rows:
-            self.fts_delete(did, dpath, fblob)
-            deleted += 1 + fcnt
+        if row is not None and row[0] is not None:
+            deleted = self.delete_subtree(int(row[0]), root_path=row[1])
         self.conn.execute("DELETE FROM dirs WHERE root_id = ?", (root_id,))
         self.conn.execute("DELETE FROM roots WHERE id = ?", (root_id,))
         return deleted
 
-    def delete_subtree(self, entry_id: int) -> int:
+    def delete_subtree(self, entry_id: int, *, root_path: Optional[str] = None) -> int:
         """Delete a directory and all its descendant directories/files cleanly."""
+        base_path = root_path if root_path is not None else self.get_dir_path(entry_id)
+        if base_path is None:
+            return 0
         rows = self.conn.execute(
             """
-            WITH RECURSIVE sub(id) AS (
-                SELECT id FROM dirs WHERE id = ?
+            WITH RECURSIVE sub(id, path) AS (
+                SELECT id, ? FROM dirs WHERE id = ?
                 UNION ALL
-                SELECT d.id FROM dirs d JOIN sub ON d.parent_id = sub.id
+                SELECT d.id,
+                       CASE WHEN sub.path = '/' THEN '/' || d.name ELSE sub.path || '/' || d.name END
+                FROM dirs d JOIN sub ON d.parent_id = sub.id
             )
-            SELECT d.id, d.path, d.files_blob, d.direct_file_count
+            SELECT d.id, sub.path, d.files_blob, d.direct_file_count
             FROM dirs d JOIN sub ON d.id = sub.id
             """,
-            (entry_id,),
+            (base_path, entry_id),
         ).fetchall()
         if not rows:
             return 0
@@ -337,23 +389,32 @@ class DirIndexDB:
         row = self.conn.execute(
             f"SELECT {_DIR_COLS} FROM dirs WHERE id = ?", (entry_id,)
         ).fetchone()
-        return _dir_row_to_entry(row) if row else None
+        if row is None:
+            return None
+        path = self.get_dir_path(entry_id)
+        if path is None:
+            return None
+        return _dir_row_to_entry(row, path)
 
     def get_entry_by_path(self, path: str) -> Optional[Entry]:
-        row = self.conn.execute(
-            f"SELECT {_DIR_COLS} FROM dirs WHERE path = ?", (path,)
-        ).fetchone()
-        if row is not None:
-            return _dir_row_to_entry(row)
+        did = self.resolve_dir_id(path)
+        if did is not None:
+            row = self.conn.execute(
+                f"SELECT {_DIR_COLS} FROM dirs WHERE id = ?", (did,)
+            ).fetchone()
+            return _dir_row_to_entry(row, path) if row else None
         if path == "/":
             return None
         parent_path, fname = os.path.dirname(path), os.path.basename(path)
-        prow = self.conn.execute(
-            f"SELECT {_DIR_COLS_WITH_BLOB} FROM dirs WHERE path = ?", (parent_path,)
-        ).fetchone()
-        if prow is None or not prow[20]:
+        pid = self.resolve_dir_id(parent_path)
+        if pid is None:
             return None
-        for fe in unpack_dir_file_entries(prow):
+        prow = self.conn.execute(
+            f"SELECT {_DIR_COLS_WITH_BLOB} FROM dirs WHERE id = ?", (pid,)
+        ).fetchone()
+        if prow is None or not prow[19]:
+            return None
+        for fe in unpack_dir_file_entries(prow, parent_path):
             if fe.name == fname:
                 return fe
         return None
@@ -368,6 +429,9 @@ class DirIndexDB:
         include_hidden: bool = True,
         dirs_only: bool = False,
     ) -> List[Entry]:
+        parent_path = self.get_dir_path(parent_id)
+        if parent_path is None:
+            return []
         where = ["parent_id = ?"]
         params: List[object] = [parent_id]
         if not include_hidden:
@@ -376,14 +440,16 @@ class DirIndexDB:
         dir_rows = self.conn.execute(
             f"SELECT {_DIR_COLS} FROM dirs WHERE {' AND '.join(where)}", params
         ).fetchall()
-        result = [_dir_row_to_entry(r) for r in dir_rows]
+        result = [
+            _dir_row_to_entry(r, join_child_path(parent_path, r[3])) for r in dir_rows
+        ]
 
         if not dirs_only:
             prow = self.conn.execute(
                 f"SELECT {_DIR_COLS_WITH_BLOB} FROM dirs WHERE id = ?", (parent_id,)
             ).fetchone()
-            if prow is not None and prow[20]:
-                for fe in unpack_dir_file_entries(prow):
+            if prow is not None and prow[19]:
+                for fe in unpack_dir_file_entries(prow, parent_path):
                     if include_hidden or not fe.name.startswith("."):
                         result.append(fe)
 
@@ -405,37 +471,42 @@ class DirIndexDB:
         cols = _DIR_COLS_D if dirs_only else _DIR_COLS_D_WITH_BLOB
         if max_depth is None:
             sql = f"""
-                WITH RECURSIVE tree(id, depth) AS (
-                    SELECT id, 0 FROM dirs WHERE id = ?
+                WITH RECURSIVE tree(id, depth, path) AS (
+                    SELECT id, 0, ? FROM dirs WHERE id = ?
                     UNION ALL
-                    SELECT d.id, t.depth + 1 FROM dirs d JOIN tree t ON d.parent_id = t.id
+                    SELECT d.id, t.depth + 1,
+                           CASE WHEN t.path = '/' THEN '/' || d.name ELSE t.path || '/' || d.name END
+                    FROM dirs d JOIN tree t ON d.parent_id = t.id
                 )
-                SELECT {cols}, t.depth FROM dirs d JOIN tree t ON d.id = t.id
+                SELECT {cols}, t.path, t.depth FROM dirs d JOIN tree t ON d.id = t.id
             """
-            rows = self.conn.execute(sql, (root_entry.id,)).fetchall()
+            rows = self.conn.execute(sql, (root_entry.path, root_entry.id)).fetchall()
         else:
             sql = f"""
-                WITH RECURSIVE tree(id, depth) AS (
-                    SELECT id, 0 FROM dirs WHERE id = ?
+                WITH RECURSIVE tree(id, depth, path) AS (
+                    SELECT id, 0, ? FROM dirs WHERE id = ?
                     UNION ALL
-                    SELECT d.id, t.depth + 1 FROM dirs d JOIN tree t ON d.parent_id = t.id
+                    SELECT d.id, t.depth + 1,
+                           CASE WHEN t.path = '/' THEN '/' || d.name ELSE t.path || '/' || d.name END
+                    FROM dirs d JOIN tree t ON d.parent_id = t.id
                     WHERE t.depth < ?
                 )
-                SELECT {cols}, t.depth FROM dirs d JOIN tree t ON d.id = t.id
+                SELECT {cols}, t.path, t.depth FROM dirs d JOIN tree t ON d.id = t.id
             """
-            rows = self.conn.execute(sql, (root_entry.id, max_depth)).fetchall()
+            rows = self.conn.execute(
+                sql, (root_entry.path, root_entry.id, max_depth)
+            ).fetchall()
 
         out: List[Tuple[Entry, int]] = []
         for r in rows:
-            depth = r[-1]
-            out.append((_dir_row_to_entry(r), depth))
-            if not dirs_only and (max_depth is None or depth < max_depth) and r[20]:
-                for fe in unpack_dir_file_entries(r):
+            dpath, depth = r[-2], r[-1]
+            out.append((_dir_row_to_entry(r, dpath), depth))
+            if not dirs_only and (max_depth is None or depth < max_depth) and r[19]:
+                for fe in unpack_dir_file_entries(r, dpath):
                     out.append((fe, depth + 1))
         return out
 
     def get_child_roots_under(self, path: str) -> List[Entry]:
-        """If `path` is an ancestor of indexed root(s), return those root Entry rows."""
         prefix = "/" if path == "/" else path + "/"
         entries: List[Entry] = []
         for r in self.get_roots():

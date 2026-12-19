@@ -20,6 +20,7 @@ from dirindex.blob import (
 from dirindex.db import DirIndexDB, FTYPE_REG, FTYPE_SYMLINK, LegacySchemaError, SCHEMA_VERSION
 from dirindex.indexer import DirectoryIndexer
 from dirindex.locate import locate_entries
+from dirindex.migrate import migrate_v1_to_v2
 
 
 class BlobAndSchemaV2Tests(unittest.TestCase):
@@ -172,6 +173,55 @@ class BlobAndSchemaV2Tests(unittest.TestCase):
             DirectoryIndexer(db).index_path(str(tree))
             hits = [e.name for e in locate_entries(db, ["sample.txt"])]
             self.assertEqual(hits, ["sample.txt"])
+
+    def test_migrate_v1_to_v2_streaming(self) -> None:
+        v1_path = str(self.tmp / "src_v1.db")
+        v2_path = str(self.tmp / "dst_v2.db")
+        conn = sqlite3.connect(v1_path)
+        conn.executescript(
+            """
+            CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            INSERT INTO meta VALUES ('schema_version', '1');
+            CREATE TABLE roots (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                path TEXT NOT NULL UNIQUE,
+                entry_id INTEGER,
+                last_scan_ns INTEGER NOT NULL DEFAULT 0,
+                last_duration_ms INTEGER NOT NULL DEFAULT 0,
+                prune_paths TEXT NOT NULL DEFAULT '[]',
+                one_file_system INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE entries (
+                id INTEGER PRIMARY KEY, parent_id INTEGER, root_id INTEGER NOT NULL,
+                name TEXT NOT NULL, path TEXT NOT NULL UNIQUE, is_dir INTEGER NOT NULL,
+                ftype INTEGER NOT NULL, mode INTEGER NOT NULL, uid INTEGER NOT NULL,
+                gid INTEGER NOT NULL, dev INTEGER NOT NULL, ino INTEGER NOT NULL,
+                nlink INTEGER NOT NULL, size INTEGER NOT NULL, apparent_size INTEGER NOT NULL,
+                mtime_ns INTEGER NOT NULL, ctime_ns INTEGER NOT NULL,
+                total_size INTEGER NOT NULL, total_apparent_size INTEGER NOT NULL,
+                file_count INTEGER NOT NULL, dir_count INTEGER NOT NULL,
+                deep_mtime_ns INTEGER NOT NULL
+            );
+            INSERT INTO roots VALUES (1, '/demo', 1, 100, 10, '[]', 0);
+            INSERT INTO entries VALUES (1, NULL, 1, 'demo', '/demo', 1, 1, 16877, 1000, 1000, 1, 10, 2, 4096, 4096, 1000, 1000, 8192, 5096, 1, 1, 2000);
+            INSERT INTO entries VALUES (2, 1, 1, 'sub', '/demo/sub', 1, 1, 16877, 1000, 1000, 1, 11, 2, 4096, 4096, 1000, 1000, 4096, 1000, 1, 0, 2000);
+            INSERT INTO entries VALUES (3, 2, 1, 'hello.txt', '/demo/sub/hello.txt', 0, 0, 33188, 1000, 1000, 1, 12, 1, 4096, 1000, 2000, 2000, 4096, 1000, 0, 0, 2000);
+            """
+        )
+        conn.commit()
+        conn.close()
+
+        res = migrate_v1_to_v2(v1_path, v2_path, verbose=False, optimize=True, vacuum=True)
+        self.assertEqual(res["dirs"], 2)
+        self.assertEqual(res["files"], 1)
+
+        with DirIndexDB(v2_path, read_only=True) as db:
+            e = db.get_entry_by_path("/demo/sub/hello.txt")
+            self.assertIsNotNone(e)
+            assert e is not None
+            self.assertEqual(e.apparent_size, 1000)
+            hits = [h.path for h in locate_entries(db, ["sub/hello.txt"])]
+            self.assertEqual(hits, ["/demo/sub/hello.txt"])
 
 
 if __name__ == "__main__":

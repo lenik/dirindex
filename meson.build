@@ -68,6 +68,7 @@ py_sources = files(
     'src/dirindex/indexer_ops.py',
     'src/dirindex/info.py',
     'src/dirindex/locate.py',
+    'src/dirindex/migrate.py',
     'src/dirindex/progress.py',
     'src/dirindex/tui.py',
     'src/dirindex/tui_curses.py',
