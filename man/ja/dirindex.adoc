@@ -1,0 +1,159 @@
+= dirindex(1)
+Lenik <dirindex@bodz.net>
+v{project-version}, {project-year}
+:doctype: manpage
+:manmanual: ユーザーコマンド
+:mansource: dirindex
+:man-linkstyle: blue R <>
+:nofooter:
+
+== 名前
+
+dirindex - ディレクトリを SQLite に索引化し、トライグラム検索と即時のディスク使用量統計を提供
+
+== 書式
+
+*dirindex* [_グローバルオプション_] _コマンド_ [_オプション_]...
+
+*dirindex-update* [_オプション_] [_ディレクトリ_]...
+
+== 説明
+
+*dirindex* は、指定されたディレクトリツリーを索引化する SQLite データベースを構築し、
+増分更新します。高速な部分文字列・グロブ・正規表現によるファイル名検索のための
+SQLite FTS5 トライグラム索引（*plocate*(1) に着想）と、事前計算された再帰的ディレクトリ統計を組み合わせます：
+
+* 割り当てディスク使用量（*size*、`st_blocks * 512` より算出）、
+* 見かけのサイズ（*apparent-size*、`st_size` より算出）、
+* 再帰的なファイル数およびサブディレクトリ数、
+* *deep mtime*（ディレクトリとその全配下の `max(mtime)`）。
+
+更新時に `mtime` を用いてディレクトリ集計値を増分維持する（未変更エントリの再書き込みを省き、
+`--fast` により未変更ディレクトリの走査を省略可能）ため、`du`、`ncdu`、`gdu`、`baobab`
+サブコマンドは索引から大規模ツリーをほぼ瞬時に確認できます。
+
+== グローバルオプション
+
+*-d, --db, --database* _PATH_::
+  SQLite データベースファイルとして _PATH_ を使用します（`DIRINDEX_DB` を上書き）。
+  既定では特権更新は `/var/lib/dirindex/dirindex.db` に、非特権更新は
+  `${XDG_CACHE_HOME:-~/.cache}/dirindex/dirindex.db` に書き込みます。
+
+*-v, --verbose*::
+  出力の詳細度を上げます。複数回指定するとさらに詳細になります。
+
+*-q, --quiet*::
+  エラー以外の出力を抑制します。
+
+*-h, --help*::
+  使い方の要約を表示して正常終了します。
+
+*--version*::
+  バージョンとライセンス情報を表示して正常終了します。
+
+== コマンド
+
+*update* [_オプション_] [_DIR_]...::
+  *dirindex-update* の別名です。`mtime` を使って _DIR_ を増分索引化・更新します。
+  _DIR_ が省略された場合は、データベースに保存済みの全ルート（root 実行時は
+  `/etc/dirindex.conf` の設定ルート）を更新します。`-x`/`--one-file-system`、
+  `--exclude` _PATTERN_、`--prune` _PATH_、`--no-default-prunes`、
+  `-m`/`--fast`/`--mtime-skip`、`--check-files`、`-f`/`--full`、
+  `--exclude-caches`、`--remove-root` _DIR_、`--vacuum`、`--progress` をサポートします。
+  `--progress` 指定時は標準エラー出力に進捗行（走査ディレクトリ数、追加/更新/削除数、
+  経過時間、現在のディレクトリ）をリアルタイム表示し、端末でない場合は数秒ごとにプレーン行を出力します。
++
+各 _DIR_ は単一の SQLite トランザクション内で更新されます。*Ctrl+C* で中断してもデータベースの整合性は保たれ、
+中断中ディレクトリの部分変更はロールバックされ、完了済みディレクトリは索引に残ります（終了コード 130）。
+*SIGKILL* などで強制終了されても、未コミットの変更は可視にならないため一貫性が維持されます。
+再度実行すれば続きを行えます。
+
+*locate* [_オプション_] _PATTERN_...::
+  SQLite FTS5 トライグラム索引を使ってパスを検索します（*plocate*(1) 相当）。
+  複数パターンは AND 結合されます。通常パターンは部分一致、`*`/`?`/`[` を含むとグロブ一致、
+  `-r`/`--regex` で正規表現一致になります。`-b`/`--basename`、`-w`/`--wholename`、
+  `-i`/`--ignore-case`、`-c`/`--count`、`-l`/`--limit` _N_、`-0`/`--null`、
+  `-e`/`--existing`、`-t`/`--type` `{f,d,l}`、`-L`/`--long`、`--si`、`-P`/`--prefix` _DIR_ に対応します。
+
+*du* [_オプション_] [_DIR_]...::
+  事前計算された索引合計を用いて GNU *du*(1) を模倣します。`-a`/`--all`、`-s`/`--summarize`、
+  `-d`/`--max-depth` _N_、`-h`/`--human-readable`、`--si`、`-b`/`--bytes`、`-k`、`-m`、
+  `-B`/`--block-size` _SIZE_、`--apparent-size`、`-c`/`--total`、`--time`（*deep mtime* 表示）、
+  `--time-style`、`--files`/`--count`、`-S`/`--separate-dirs`、`-t`/`--threshold` _SIZE_、
+  `-0`/`--null`、`--sort` に対応します。
+
+*ncdu* [_オプション_] [_DIR_]::
+  索引に基づく対話型 ncurses ディスク使用量ブラウザ（*ncdu*(1) 互換）。
+  `--apparent-size`、`--si`、`-e`/`--extended`、`--show-itemcount`、`--show-mtime`、
+  `--show-percent`、`--graph-style`、`--sort`、`--hide-hidden`、`--group-directories-first`、
+  `-o` _FILE_（ncdu JSON エクスポート）、`-n` に対応します。
+
+*gdu* [_オプション_] [_DIR_]::
+  索引に基づく対話型・非対話型ディスク使用量ブラウザ（*gdu*(1) 互換）。
+  `-a`/`--show-apparent-size`、`-B`/`--show-relative-size`、`-C`/`--show-item-count`、
+  `-M`/`--show-mtime`、`--si`、`-H`/`--no-hidden`、`-c`/`--no-color`、
+  `-n`/`--non-interactive`、`-s`/`--summarize`、`--no-prefix`、`-o` _FILE_ に対応します。
+
+*baobab* [_オプション_] [_DIR_]::
+  索引に基づくグラフィカルなディスク使用量アナライザ（リング図 + ツリーマップ + ソート可能フォルダ一覧）。
+  `-a`/`--apparent-size`、`--si`、`--chart` `{rings,treemap}` に対応します。
+
+*info* [_オプション_]::
+  データベースの場所、ファイルサイズ、SQLite/FTS5 トライグラムの状態、エントリ数、
+  ルート別統計を表示します。`--json`、`--si`、`-b`/`--bytes` に対応します。
+
+*config* [_オプション_]::
+  有効な設定ファイル、解決された `DATADIR` / データベースパス、実効の除外・ルート設定を表示します。
+  `--init`（テンプレート `~/.config/dirindex/dirindex.conf` を作成）、`--force`、`--json` に対応します。
+
+*version*::
+  バージョンとライセンス情報を出力します。
+
+== Setuid Root (`dirindex-update`)
+
+*dirindex-update* は setuid root（`4755 root:root`）でインストールすることを前提とした小型の
+C 製ランチャーであり、一般ユーザーでも `/var/lib/dirindex/dirindex.db` へのシステム索引更新を実行できます。
+
+特権実行時、*dirindex-update* は危険な環境変数を除去し、固定インストールされたエントリスクリプトに対して
+Python を隔離モード（`python3 -I`）で起動し、`/etc/dirindex.conf` のみを読み込みます。
+カスタムの `-d`/`--db`、`-o`/`--output`、`-c`/`--config` が指定された場合は、不可逆的に実 UID/GID へ権限を落とします。
+
+== ファイル
+
+`/etc/dirindex.conf`::
+  システム全体の設定ファイル（`/etc/updatedb.conf` 形式）。`DATADIR`、`ROOTS`、
+  `PRUNE_BIND_MOUNTS`、`PRUNEPATHS`、`PRUNENAMES`、`PRUNEFS`、`ONE_FILE_SYSTEM`、
+  `EXCLUDE_CACHES`、`WORLD_READABLE` をサポートします。
+
+`${XDG_CONFIG_HOME:-~/.config}/dirindex/dirindex.conf`::
+  ユーザーごとの設定ファイル。非特権実行時および Meson ビルドディレクトリからの直接実行時に自動使用されます。
+
+`/var/lib/dirindex/dirindex.db`::
+  既定のシステム全体索引データベース（`DATADIR="/var/lib/dirindex"`）。
+
+`${XDG_CACHE_HOME:-~/.cache}/dirindex/dirindex.db`::
+  既定のユーザー別 / ビルドディレクトリ用索引データベース。
+
+`/etc/cron.daily/dirindex`::
+  定期増分更新用の日次 cron ジョブ（systemd の `dirindex-update.timer` 有効時やバッテリー駆動時は自動スキップ）。
+
+`/usr/lib/systemd/system/dirindex-update.{service,timer}`::
+  定期増分更新用の systemd サービスおよび日次タイマーユニット。
+
+== 関連項目
+
+*plocate*(1), *du*(1), *ncdu*(1), *gdu*(1), *baobab*(1)
+
+== 著者
+
+{project-author} <{project-email}> によって書かれました。
+
+== 著作権
+
+Copyright (C) {project-year}.
+ライセンス AGPL-3.0-or-later。
+これはフリーソフトウェアです。自由に改変および再配布できます。
+法の許す範囲で一切の保証はありません。
+完全なライセンス本文はソース配布物の LICENSE ファイルを参照してください。
+追加条項として、このプロジェクトは AI 搾取と AI 覇権に反対し、
+無批判な MIT 型ライセンスと政治的に愚かな BSD 型ライセンスを拒否します。

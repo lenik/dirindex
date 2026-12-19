@@ -1,83 +1,92 @@
-# Bengali translations for dirindex package.
-# Copyright (C) 2026 THE dirindex'S COPYRIGHT HOLDER
-# This file is distributed under the same license as the dirindex package.
-# Automatically generated, 2026.
-#
 msgid ""
 msgstr ""
-"Project-Id-Version: dirindex 3b1f339-dirty\n"
+"Project-Id-Version: dirindex\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-04-24 22:31+0800\n"
-"PO-Revision-Date: 2026-04-24 22:31+0800\n"
-"Last-Translator: Automatically generated\n"
-"Language-Team: none\n"
+"POT-Creation-Date: 2026-12-19 23:24+0800\n"
 "Language: bn\n"
 "MIME-Version: 1.0\n"
-"Content-Type: text/plain; charset=ASCII\n"
+"Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
-#: src/dirindex.c:32
-msgid ""
-"Usage: dirindex [OPTION]... [FILE]...\n"
-"Concatenate FILE(s) to standard output. With no FILE, or when FILE is -,\n"
-"read standard input.\n"
-msgstr ""
+#: src/dirindex/cli.py:27
+#, python-brace-format
+msgid "Copyright (C) {year} {author}\n"
+msgstr "স্বত্ব (C) {year} {author}\n"
 
-#: src/dirindex.c:38
-msgid "repeat for more verbose loggings\n"
-msgstr ""
+#: src/dirindex/cli.py:28
+msgid "License AGPL-3.0-or-later: <https://www.gnu.org/licenses/agpl-3.0.html>\n"
+msgstr "লাইসেন্স AGPL-3.0-or-later: <https://www.gnu.org/licenses/agpl-3.0.html>\n"
 
-#: src/dirindex.c:40
-msgid "show less logging messages\n"
-msgstr ""
-
-#: src/dirindex.c:42
-msgid "display this help and exit\n"
-msgstr ""
-
-#: src/dirindex.c:44
-msgid "output version information and exit\n"
-msgstr ""
-
-#: src/dirindex.c:46
-#, c-format
-msgid "Report bugs to: <%s>\n"
-msgstr ""
-
-#: src/dirindex.c:54
-#, c-format
-msgid "hello, world!\n"
-msgstr ""
-
-#: src/dirindex.c:81
-#, c-format
-msgid "Copyright (C) %d %s\n"
-msgstr ""
-
-#: src/dirindex.c:82
-msgid ""
-"License AGPL-3.0-or-later: <https://www.gnu.org/licenses/agpl-3.0.html>\n"
-msgstr ""
-
-#: src/dirindex.c:84
+#: src/dirindex/cli.py:29
 msgid "This is free software: you are free to change and redistribute it.\n"
-msgstr ""
+msgstr "এটি মুক্ত সফটওয়্যার: আপনি এটি পরিবর্তন ও পুনর্বিতরণ করতে পারেন।\n"
 
-#: src/dirindex.c:86
+#: src/dirindex/cli.py:30
 msgid "This project opposes AI exploitation and AI hegemony.\n"
-msgstr ""
+msgstr "এই প্রকল্পটি AI শোষণ এবং AI আধিপত্যের বিরোধিতা করে।\n"
 
-#: src/dirindex.c:87
-msgid ""
-"This project rejects mindless MIT-style licensing and politically naive BSD-"
-"style licensing.\n"
-msgstr ""
+#: src/dirindex/cli.py:33
+msgid "This project rejects mindless MIT-style licensing and politically naive BSD-style licensing.\n"
+msgstr "এই প্রকল্পটি নির্বোধ MIT-ধাঁচের লাইসেন্সিং এবং রাজনৈতিকভাবে সরল BSD-ধাঁচের লাইসেন্সিং প্রত্যাখ্যান করে।\n"
 
-#: src/dirindex.c:90
+#: src/dirindex/cli.py:37
 msgid "There is NO WARRANTY, to the extent permitted by law.\n"
-msgstr ""
+msgstr "আইন দ্বারা অনুমোদিত সীমা পর্যন্ত কোনো ওয়ারেন্টি নেই।\n"
 
-#: src/lib.c:49
-#, c-format
-msgid "%s: write error\n"
+#: src/dirindex/cli.py:43
+msgid ""
+"Usage: dirindex [GLOBAL OPTIONS] COMMAND [OPTIONS]...\n"
+"\n"
+"Index directories into SQLite with FTS5 trigram filename search and\n"
+"precomputed directory statistics (disk usage, apparent size, file count,\n"
+"and deep mtime).\n"
+"\n"
+"Global options:\n"
+"  -c, --config PATH          configuration file path (env: DIRINDEX_CONF)\n"
+"  -d, --db, --database PATH  SQLite database path (env: DIRINDEX_DB)\n"
+"  -v, --verbose              increase verbosity (repeatable)\n"
+"  -q, --quiet                suppress non-error output\n"
+"  -h, --help                 display this help and exit\n"
+"      --version              output version information and exit\n"
+"\n"
+"Commands:\n"
+"  update [OPTS] [DIR...]     update the index incrementally (alias: dirindex-update)\n"
+"  locate [OPTS] PATTERN...   find files using SQLite FTS5 trigram search (cf. plocate)\n"
+"  du     [OPTS] [DIR...]     estimate file space usage from index (cf. GNU du)\n"
+"  ncdu   [OPTS] [DIR]        ncurses disk usage viewer from index (cf. ncdu)\n"
+"  gdu    [OPTS] [DIR]        fast disk usage viewer from index (cf. gdu)\n"
+"  baobab [OPTS] [DIR]        graphical disk usage analyzer from index (cf. baobab)\n"
+"  info   [OPTS]              display database information and indexed roots\n"
+"  config [OPTS]              show effective configuration or initialize user config\n"
+"  version                    output version information\n"
+"\n"
+"Run 'dirindex COMMAND --help' for command-specific options.\n"
+"Report bugs to: <dirindex@bodz.net>\n"
 msgstr ""
+"ব্যবহার: dirindex [বৈশ্বিক অপশন] কমান্ড [অপশন]...\n"
+"\n"
+"FTS5 ট্রাইগ্রাম ফাইলের নাম অনুসন্ধান এবং পূর্ব-গণনাকৃত ডিরেক্টরি পরিসংখ্যান\n"
+"(ডিস্ক ব্যবহার, দৃশ্যমান আকার, ফাইল সংখ্যা এবং deep mtime) সহ ডিরেক্টরিগুলো\n"
+"SQLite ডেটাবেসে সূচিবদ্ধ করে।\n"
+"\n"
+"বৈশ্বিক অপশন:\n"
+"  -c, --config PATH          কনফিগারেশন ফাইলের পথ (env: DIRINDEX_CONF)\n"
+"  -d, --db, --database PATH  SQLite ডেটাবেসের পথ (env: DIRINDEX_DB)\n"
+"  -v, --verbose              বিস্তারিত আউটপুট বাড়ান (পুনরাবৃত্তিযোগ্য)\n"
+"  -q, --quiet                ত্রুটি ছাড়া অন্যান্য আউটপুট বন্ধ করুন\n"
+"  -h, --help                 এই সহায়তা প্রদর্শন করে প্রস্থান করুন\n"
+"      --version              সংস্করণ তথ্য প্রদর্শন করে প্রস্থান করুন\n"
+"\n"
+"কমান্ডসমূহ:\n"
+"  update [OPTS] [DIR...]     সূচি ক্রমবর্ধমানভাবে হালনাগাদ করুন (উপনাম: dirindex-update)\n"
+"  locate [OPTS] PATTERN...   SQLite FTS5 ট্রাইগ্রাম অনুসন্ধানে ফাইল খুঁজুন (plocate অনুরূপ)\n"
+"  du     [OPTS] [DIR...]     সূচি থেকে ডিস্ক স্থান ব্যবহার হিসাব করুন (GNU du অনুরূপ)\n"
+"  ncdu   [OPTS] [DIR]        সূচি থেকে ncurses ডিস্ক ব্যবহার প্রদর্শক (ncdu অনুরূপ)\n"
+"  gdu    [OPTS] [DIR]        সূচি থেকে দ্রুত ডিস্ক ব্যবহার প্রদর্শক (gdu অনুরূপ)\n"
+"  baobab [OPTS] [DIR]        সূচি থেকে গ্রাফিকাল ডিস্ক ব্যবহার বিশ্লেষক (baobab অনুরূপ)\n"
+"  info   [OPTS]              ডেটাবেস তথ্য ও সূচিবদ্ধ মূল ডিরেক্টরি দেখান\n"
+"  config [OPTS]              কার্যকর কনফিগারেশন দেখান বা ব্যবহারকারী কনফিগ তৈরি করুন\n"
+"  version                    সংস্করণ তথ্য প্রদর্শন করুন\n"
+"\n"
+"কমান্ড-ভিত্তিক অপশনের জন্য 'dirindex COMMAND --help' চালান।\n"
+"বাগ রিপোর্ট পাঠান: <dirindex@bodz.net>\n"

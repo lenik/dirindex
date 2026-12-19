@@ -33,6 +33,9 @@ dirindex (0.1.0) unstable; urgency=medium
   * Install /etc/cron.daily/dirindex and systemd dirindex-
     update.{service,timer} for periodic updates; add CACHEDIR.TAG
     creation and advisory flock locking during updates
+  * Split oversized modules into helper submodules, add L1 localized man
+    pages (ar/de/es/fr/it/ja/ko/zh_CN), and complete gettext
+    translations across all 22 LINGUAS catalogs
 
  -- Lenik (谢继雷) <lenik@bodz.net>  Sat, 19 Dec 2026 22:16:28 +0800
 

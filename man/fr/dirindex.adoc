@@ -1,0 +1,173 @@
+= dirindex(1)
+Lenik <dirindex@bodz.net>
+v{project-version}, {project-year}
+:doctype: manpage
+:manmanual: Commandes utilisateur
+:mansource: dirindex
+:man-linkstyle: blue R <>
+:nofooter:
+
+== Nom
+
+dirindex - indexer des répertoires dans SQLite pour la recherche par trigrammes et les statistiques d'espace disque instantanées
+
+== Synopsis
+
+*dirindex* [_OPTIONS GLOBALES_] _COMMANDE_ [_OPTIONS_]...
+
+*dirindex-update* [_OPTIONS_] [_RÉP_]...
+
+== Description
+
+*dirindex* construit et met à jour de façon incrémentale une base SQLite indexant
+les arborescences de répertoires spécifiées. Il associe un index trigramme SQLite FTS5
+pour la recherche rapide par sous-chaîne, motif glob ou expression régulière (inspiré de
+*plocate*(1)) à des statistiques récursives précalculées :
+
+* espace disque alloué (*size*, depuis `st_blocks * 512`),
+* taille apparente (*apparent-size*, depuis `st_size`),
+* nombre récursif de fichiers et de sous-répertoires, et
+* *deep mtime* (`max(mtime)` sur un répertoire et toute sa descendance).
+
+Comme les agrégats de répertoires sont maintenus de façon incrémentale lors des mises
+à jour (en s'appuyant sur `mtime` pour éviter de réécrire les entrées inchangées et en
+sautant les répertoires inchangés avec `--fast`), les sous-commandes `du`, `ncdu`, `gdu`
+et `baobab` explorent de grandes arborescences quasi instantanément.
+
+== Options globales
+
+*-d, --db, --database* _CHEMIN_::
+  Utilise _CHEMIN_ comme fichier de base SQLite (remplace `DIRINDEX_DB`).
+  Par défaut, les mises à jour privilégiées écrivent dans `/var/lib/dirindex/dirindex.db`
+  et les mises à jour non privilégiées dans `${XDG_CACHE_HOME:-~/.cache}/dirindex/dirindex.db`.
+
+*-v, --verbose*::
+  Augmente la verbosité ; répétable pour plus de détails.
+
+*-q, --quiet*::
+  Supprime les sorties non liées aux erreurs.
+
+*-h, --help*::
+  Affiche un résumé d'utilisation et quitte avec succès.
+
+*--version*::
+  Affiche les informations de version et de licence et quitte avec succès.
+
+== Commandes
+
+*update* [_OPTIONS_] [_RÉP_]...::
+  Alias de *dirindex-update*. Indexe ou rafraîchit incrémentalement _RÉP_ à l'aide
+  de `mtime`. Sans _RÉP_, actualise toutes les racines enregistrées dans la base
+  (ou celles configurées dans `/etc/dirindex.conf` en tant que root).
+  Prend en charge `-x`/`--one-file-system`, `--exclude` _MOTIF_, `--prune` _CHEMIN_,
+  `--no-default-prunes`, `-m`/`--fast`/`--mtime-skip`, `--check-files`, `-f`/`--full`,
+  `--exclude-caches`, `--remove-root` _RÉP_, `--vacuum` et `--progress`. Avec
+  `--progress`, une ligne d'état en direct est affichée sur stderr ; si stderr n'est
+  pas un terminal, une ligne simple est imprimée toutes les quelques secondes.
++
+Chaque _RÉP_ est mis à jour dans une seule transaction SQLite. Appuyer sur *Ctrl+C*
+laisse la base cohérente : les modifications partielles du répertoire interrompu sont
+annulées, les répertoires terminés auparavant restent indexés et la commande renvoie
+le code 130. Même en cas d'arrêt brutal (*SIGKILL*), la base reste cohérente car les
+modifications non validées ne sont jamais visibles.
+
+*locate* [_OPTIONS_] _MOTIF_...::
+  Recherche des chemins indexés via l'index trigramme SQLite FTS5 (analogue à
+  *plocate*(1)). Plusieurs motifs sont combinés par ET. Les motifs simples cherchent
+  des sous-chaînes ; les motifs contenant `*`, `?` ou `[` utilisent le globbing ;
+  `-r`/`--regex` active les expressions régulières. Prend en charge `-b`/`--basename`,
+  `-w`/`--wholename`, `-i`/`--ignore-case`, `-c`/`--count`, `-l`/`--limit` _N_,
+  `-0`/`--null`, `-e`/`--existing`, `-t`/`--type` `{f,d,l}`, `-L`/`--long`, `--si`
+  et `-P`/`--prefix` _RÉP_.
+
+*du* [_OPTIONS_] [_RÉP_]...::
+  Imite GNU *du*(1) à partir des totaux précalculés de l'index. Prend en charge
+  `-a`/`--all`, `-s`/`--summarize`, `-d`/`--max-depth` _N_, `-h`/`--human-readable`,
+  `--si`, `-b`/`--bytes`, `-k`, `-m`, `-B`/`--block-size` _TAILLE_, `--apparent-size`,
+  `-c`/`--total`, `--time` (affiche *deep mtime*), `--time-style`, `--files`/`--count`,
+  `-S`/`--separate-dirs`, `-t`/`--threshold` _TAILLE_, `-0`/`--null` et `--sort`.
+
+*ncdu* [_OPTIONS_] [_RÉP_]::
+  Navigateur interactif ncurses d'occupation disque depuis l'index (comme *ncdu*(1)).
+  Prend en charge `--apparent-size`, `--si`, `-e`/`--extended`, `--show-itemcount`,
+  `--show-mtime`, `--show-percent`, `--graph-style`, `--sort`, `--hide-hidden`,
+  `--group-directories-first`, `-o` _FICHIER_ (export JSON ncdu) et `-n`.
+
+*gdu* [_OPTIONS_] [_RÉP_]::
+  Navigateur interactif et non interactif d'occupation disque depuis l'index (comme
+  *gdu*(1)). Prend en charge `-a`/`--show-apparent-size`, `-B`/`--show-relative-size`,
+  `-C`/`--show-item-count`, `-M`/`--show-mtime`, `--si`, `-H`/`--no-hidden`,
+  `-c`/`--no-color`, `-n`/`--non-interactive`, `-s`/`--summarize`, `--no-prefix`
+  et `-o` _FICHIER_.
+
+*baobab* [_OPTIONS_] [_RÉP_]::
+  Analyseur graphique d'occupation disque (diagramme en anneaux + carte proportionnelle
+  + liste triable) alimenté par l'index. Prend en charge `-a`/`--apparent-size`, `--si`
+  et `--chart` `{rings,treemap}`.
+
+*info* [_OPTIONS_]::
+  Affiche l'emplacement et la taille de la base, l'état SQLite/FTS5 trigramme, le nombre
+  d'entrées et les statistiques par racine. Prend en charge `--json`, `--si` et `-b`/`--bytes`.
+
+*config* [_OPTIONS_]::
+  Affiche le fichier de configuration actif, le chemin résolu de `DATADIR` / la base,
+  ainsi que les exclusions et racines effectives. Prend en charge `--init` (crée un modèle
+  `~/.config/dirindex/dirindex.conf`), `--force` et `--json`.
+
+*version*::
+  Affiche les informations de version et de licence.
+
+== Setuid Root (`dirindex-update`)
+
+*dirindex-update* est un petit lanceur C compilé destiné à être installé setuid root
+(`4755 root:root`) afin que les utilisateurs non privilégiés puissent lancer la mise
+à jour de la base système `/var/lib/dirindex/dirindex.db`.
+
+Avec des privilèges élevés, *dirindex-update* nettoie les variables d'environnement
+dangereuses, lance Python en mode isolé (`python3 -I`) sur le script d'entrée installé,
+ne lit que `/etc/dirindex.conf` et abandonne irréversiblement ses privilèges vers
+l'UID/GID réel si un chemin personnalisé `-d`/`--db`, `-o`/`--output` ou `-c`/`--config`
+est fourni.
+
+== Fichiers
+
+`/etc/dirindex.conf`::
+  Fichier de configuration système (calqué sur `/etc/updatedb.conf`). Prend en charge
+  `DATADIR`, `ROOTS`, `PRUNE_BIND_MOUNTS`, `PRUNEPATHS`, `PRUNENAMES`, `PRUNEFS`,
+  `ONE_FILE_SYSTEM`, `EXCLUDE_CACHES` et `WORLD_READABLE`.
+
+`${XDG_CONFIG_HOME:-~/.config}/dirindex/dirindex.conf`::
+  Fichier de configuration utilisateur. Utilisé automatiquement pour les exécutions
+  non privilégiées et depuis un répertoire de compilation Meson.
+
+`/var/lib/dirindex/dirindex.db`::
+  Base d'index système par défaut (`DATADIR="/var/lib/dirindex"`).
+
+`${XDG_CACHE_HOME:-~/.cache}/dirindex/dirindex.db`::
+  Base d'index par défaut de l'utilisateur / du répertoire de compilation.
+
+`/etc/cron.daily/dirindex`::
+  Tâche cron quotidienne pour les mises à jour incrémentales périodiques (ignorée
+  automatiquement lorsque `dirindex-update.timer` est activé sous systemd ou sur batterie).
+
+`/usr/lib/systemd/system/dirindex-update.{service,timer}`::
+  Unités systemd de service et de minuterie quotidienne pour les mises à jour périodiques.
+
+== Voir aussi
+
+*plocate*(1), *du*(1), *ncdu*(1), *gdu*(1), *baobab*(1)
+
+== Auteur
+
+Écrit par {project-author} <{project-email}>.
+
+== Copyright
+
+Copyright (C) {project-year}.
+Licence AGPL-3.0-or-later.
+Ce logiciel est libre : vous pouvez le modifier et le redistribuer.
+AUCUNE GARANTIE n'est fournie, dans les limites permises par la loi.
+Consultez le fichier LICENSE de la distribution source pour le texte complet de la
+licence, y compris les clauses supplémentaires indiquant que ce projet s'oppose à
+l'exploitation et à l'hégémonie de l'IA, et rejette les licences MIT irréfléchies
+et les licences BSD politiquement naïves.

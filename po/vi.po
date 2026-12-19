@@ -2,79 +2,91 @@ msgid ""
 msgstr ""
 "Project-Id-Version: dirindex\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-04-24 22:31+0800\n"
+"POT-Creation-Date: 2026-12-19 23:24+0800\n"
 "Language: vi\n"
+"MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
-#: src/dirindex.c:32
-msgid ""
-"Usage: dirindex [OPTION]... [FILE]...\n"
-"Concatenate FILE(s) to standard output. With no FILE, or when FILE is -,\n"
-"read standard input.\n"
-msgstr ""
-"Cách dùng: dirindex [OPTION]... [FILE]...\n"
-"Nối các FILE và ghi ra đầu ra chuẩn. Khi không có FILE hoặc FILE là -,\n"
-"đọc từ đầu vào chuẩn.\n"
+#: src/dirindex/cli.py:27
+#, python-brace-format
+msgid "Copyright (C) {year} {author}\n"
+msgstr "Bản quyền (C) {year} {author}\n"
 
-#: src/dirindex.c:38
-msgid "repeat for more verbose loggings\n"
-msgstr "lap lai de hien thi nhieu nhat ky chi tiet hon\n"
+#: src/dirindex/cli.py:28
+msgid "License AGPL-3.0-or-later: <https://www.gnu.org/licenses/agpl-3.0.html>\n"
+msgstr "Giấy phép AGPL-3.0-or-later: <https://www.gnu.org/licenses/agpl-3.0.html>\n"
 
-#: src/dirindex.c:40
-msgid "show less logging messages\n"
-msgstr "hien thi it thong diep nhat ky hon\n"
-
-#: src/dirindex.c:42
-msgid "display this help and exit\n"
-msgstr "hiển thị trợ giúp này và thoát\n"
-
-#: src/dirindex.c:44
-msgid "output version information and exit\n"
-msgstr "in thông tin phiên bản và thoát\n"
-
-#: src/dirindex.c:46
-#, fuzzy, c-format
-msgid "Report bugs to: <%s>\n"
-msgstr "Báo lỗi tới: <%s>\n"
-
-#: src/dirindex.c:54
-#, c-format
-msgid "hello, world!\n"
-msgstr ""
-
-#: src/dirindex.c:81
-#, fuzzy, c-format
-msgid "Copyright (C) %d %s\n"
-msgstr "Bản quyền (C) %d %s\n"
-
-#: src/dirindex.c:82
-msgid ""
-"License AGPL-3.0-or-later: <https://www.gnu.org/licenses/agpl-3.0.html>\n"
-msgstr ""
-"Giấy phép AGPL-3.0-or-later: <https://www.gnu.org/licenses/agpl-3.0.html>\n"
-
-#: src/dirindex.c:84
+#: src/dirindex/cli.py:29
 msgid "This is free software: you are free to change and redistribute it.\n"
 msgstr "Đây là phần mềm tự do: bạn có thể sửa đổi và phân phối lại.\n"
 
-#: src/dirindex.c:86
+#: src/dirindex/cli.py:30
 msgid "This project opposes AI exploitation and AI hegemony.\n"
 msgstr "Dự án này phản đối bóc lột AI và bá quyền AI.\n"
 
-#: src/dirindex.c:87
-msgid ""
-"This project rejects mindless MIT-style licensing and politically naive BSD-"
-"style licensing.\n"
-msgstr ""
-"Dự án này bác bỏ kiểu cấp phép MIT máy móc và kiểu cấp phép BSD ngây ngô về "
-"chính trị.\n"
+#: src/dirindex/cli.py:33
+msgid "This project rejects mindless MIT-style licensing and politically naive BSD-style licensing.\n"
+msgstr "Dự án này bác bỏ kiểu cấp phép MIT máy móc và kiểu cấp phép BSD ngây ngô về chính trị.\n"
 
-#: src/dirindex.c:90
+#: src/dirindex/cli.py:37
 msgid "There is NO WARRANTY, to the extent permitted by law.\n"
 msgstr "KHÔNG CÓ BẤT KỲ BẢO HÀNH nào trong phạm vi luật cho phép.\n"
 
-#: src/lib.c:49
-#, c-format
-msgid "%s: write error\n"
+#: src/dirindex/cli.py:43
+msgid ""
+"Usage: dirindex [GLOBAL OPTIONS] COMMAND [OPTIONS]...\n"
+"\n"
+"Index directories into SQLite with FTS5 trigram filename search and\n"
+"precomputed directory statistics (disk usage, apparent size, file count,\n"
+"and deep mtime).\n"
+"\n"
+"Global options:\n"
+"  -c, --config PATH          configuration file path (env: DIRINDEX_CONF)\n"
+"  -d, --db, --database PATH  SQLite database path (env: DIRINDEX_DB)\n"
+"  -v, --verbose              increase verbosity (repeatable)\n"
+"  -q, --quiet                suppress non-error output\n"
+"  -h, --help                 display this help and exit\n"
+"      --version              output version information and exit\n"
+"\n"
+"Commands:\n"
+"  update [OPTS] [DIR...]     update the index incrementally (alias: dirindex-update)\n"
+"  locate [OPTS] PATTERN...   find files using SQLite FTS5 trigram search (cf. plocate)\n"
+"  du     [OPTS] [DIR...]     estimate file space usage from index (cf. GNU du)\n"
+"  ncdu   [OPTS] [DIR]        ncurses disk usage viewer from index (cf. ncdu)\n"
+"  gdu    [OPTS] [DIR]        fast disk usage viewer from index (cf. gdu)\n"
+"  baobab [OPTS] [DIR]        graphical disk usage analyzer from index (cf. baobab)\n"
+"  info   [OPTS]              display database information and indexed roots\n"
+"  config [OPTS]              show effective configuration or initialize user config\n"
+"  version                    output version information\n"
+"\n"
+"Run 'dirindex COMMAND --help' for command-specific options.\n"
+"Report bugs to: <dirindex@bodz.net>\n"
 msgstr ""
+"Cách dùng: dirindex [TÙY CHỌN TOÀN CỤC] LỆNH [TÙY CHỌN]...\n"
+"\n"
+"Lập chỉ mục thư mục vào SQLite với tìm kiếm tên tệp bằng trigram FTS5 và\n"
+"thống kê thư mục tính trước (dung lượng đĩa, kích thước biểu kiến, số tệp\n"
+"và deep mtime).\n"
+"\n"
+"Tùy chọn toàn cục:\n"
+"  -c, --config PATH          đường dẫn tệp cấu hình (biến môi trường: DIRINDEX_CONF)\n"
+"  -d, --db, --database PATH  đường dẫn cơ sở dữ liệu SQLite (biến môi trường: DIRINDEX_DB)\n"
+"  -v, --verbose              tăng mức độ chi tiết (có thể lặp lại)\n"
+"  -q, --quiet                tắt đầu ra không phải lỗi\n"
+"  -h, --help                 hiển thị trợ giúp này rồi thoát\n"
+"      --version              in thông tin phiên bản rồi thoát\n"
+"\n"
+"Các lệnh:\n"
+"  update [OPTS] [DIR...]     cập nhật chỉ mục gia tăng (bí danh: dirindex-update)\n"
+"  locate [OPTS] PATTERN...   tìm tệp bằng tìm kiếm trigram SQLite FTS5 (tương tự plocate)\n"
+"  du     [OPTS] [DIR...]     ước tính dung lượng từ chỉ mục (tương tự GNU du)\n"
+"  ncdu   [OPTS] [DIR]        trình xem dung lượng đĩa ncurses từ chỉ mục (tương tự ncdu)\n"
+"  gdu    [OPTS] [DIR]        trình xem nhanh dung lượng đĩa từ chỉ mục (tương tự gdu)\n"
+"  baobab [OPTS] [DIR]        trình phân tích dung lượng đĩa đồ họa từ chỉ mục (tương tự baobab)\n"
+"  info   [OPTS]              hiển thị thông tin cơ sở dữ liệu và các gốc đã lập chỉ mục\n"
+"  config [OPTS]              hiển thị cấu hình đang áp dụng hoặc khởi tạo cấu hình người dùng\n"
+"  version                    in thông tin phiên bản\n"
+"\n"
+"Chạy 'dirindex COMMAND --help' để xem tùy chọn riêng của từng lệnh.\n"
+"Báo lỗi về: <dirindex@bodz.net>\n"

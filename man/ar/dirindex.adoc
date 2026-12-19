@@ -1,0 +1,163 @@
+= dirindex(1)
+Lenik <dirindex@bodz.net>
+v{project-version}, {project-year}
+:doctype: manpage
+:manmanual: أوامر المستخدم
+:mansource: dirindex
+:man-linkstyle: blue R <>
+:nofooter:
+
+== الاسم
+
+dirindex - فهرسة المجلدات في SQLite للبحث السريع بأسماء الملفات وإحصائيات استخدام القرص الفورية
+
+== الخلاصة
+
+*dirindex* [_خيارات عامة_] _الأمر_ [_خيارات_]...
+
+*dirindex-update* [_خيارات_] [_مجلد_]...
+
+== الوصف
+
+يقوم *dirindex* ببناء قاعدة بيانات SQLite وتحديثها تزايدياً لفهرسة أشجار المجلدات
+المحددة. وهو يجمع بين فهرس ثلاثي الأحرف SQLite FTS5 للبحث السريع بالمسلسلات
+الجزئية والأنماط والتعبيرات النمطية (مستوحى من *plocate*(1)) مع إحصائيات مجلدات
+متداخلة محسوبة مسبقاً:
+
+* مساحة القرص المخصصة (*size*، من `st_blocks * 512`)،
+* الحجم الظاهري (*apparent-size*، من `st_size`)،
+* عدد الملفات والمجلدات الفرعية بشكل متداخل، و
+* *deep mtime* (أحدث `mtime` للمجلد وجميع محتوياته).
+
+نظراً لصيانة مجاميع المجلدات تزايدياً أثناء التحديثات (باستخدام `mtime` لتجنب إعادة
+كتابة المدخلات غير المتغيرة وتخطي المجلدات غير المتغيرة عبر `--fast`)، تعمل الأوامر
+الفرعية `du` و`ncdu` و`gdu` و`baobab` على فحص الأشجار الكبيرة بشكل شبه فوري.
+
+== الخيارات العامة
+
+*-d, --db, --database* _المسار_::
+  استخدام _المسار_ كملف قاعدة بيانات SQLite (يتجاوز `DIRINDEX_DB`).
+  افتراضياً تكتب التحديثات ذات الصلاحيات إلى `/var/lib/dirindex/dirindex.db`،
+  والتحديثات العادية إلى `${XDG_CACHE_HOME:-~/.cache}/dirindex/dirindex.db`.
+
+*-v, --verbose*::
+  زيادة تفصيل المخرجات؛ يمكن تكراره لمزيد من التفاصيل.
+
+*-q, --quiet*::
+  كتم المخرجات غير المرتبطة بالأخطاء.
+
+*-h, --help*::
+  طباعة ملخص الاستخدام والخروج بنجاح.
+
+*--version*::
+  طباعة معلومات الإصدار والترخيص والخروج بنجاح.
+
+== الأوامر
+
+*update* [_خيارات_] [_DIR_]...::
+  اسم بديل لـ *dirindex-update*. يفهرس أو يحدّث _DIR_ تزايدياً باستخدام `mtime`.
+  عند عدم تحديد _DIR_، يحدّث جميع الجذور المخزنة في القاعدة (أو المحددة في
+  `/etc/dirindex.conf` عند التشغيل بصلاحية root). يدعم `-x`/`--one-file-system`،
+  `--exclude` _PATTERN_، `--prune` _PATH_، `--no-default-prunes`،
+  `-m`/`--fast`/`--mtime-skip`، `--check-files`، `-f`/`--full`، `--exclude-caches`،
+  `--remove-root` _DIR_، `--vacuum`، و`--progress`. مع `--progress` يعرض سطر حالة
+  مباشر على stderr؛ وإذا لم يكن stderr طرفية يطبع سطراً نصياً كل بضع ثوانٍ.
++
+يُحدَّث كل _DIR_ في معاملة SQLite واحدة. الضغط على *Ctrl+C* يترك القاعدة متسقة:
+تُتراجع التغييرات الجزئية للمجلد المقاطع، وتبقى المجلدات المكتملة مفهرسة، ويخرج
+الأمر بالرمز 130. حتى مع الإنهاء القسري (*SIGKILL*) تبقى القاعدة متسقة لأن
+التغييرات غير المثبتة لا تظهر أبداً.
+
+*locate* [_خيارات_] _PATTERN_...::
+  البحث في المسارات المفهرسة باستخدام فهرس SQLite FTS5 ثلاثي الأحرف (شبيه بـ
+  *plocate*(1)). تُجمع الأنماط المتعددة بالربط المنطقي AND. تطابق الأنماط العادية
+  سلاسل جزئية؛ والأنماط التي تحتوي `*` أو `?` أو `[` تستخدم glob؛ و`-r`/`--regex`
+  يفعّل التعبيرات النمطية. يدعم `-b`/`--basename`، `-w`/`--wholename`،
+  `-i`/`--ignore-case`، `-c`/`--count`، `-l`/`--limit` _N_، `-0`/`--null`،
+  `-e`/`--existing`، `-t`/`--type` `{f,d,l}`، `-L`/`--long`، `--si`، و`-P`/`--prefix` _DIR_.
+
+*du* [_خيارات_] [_DIR_]...::
+  يحاكي GNU *du*(1) باستخدام المجاميع المحسوبة مسبقاً. يدعم `-a`/`--all`،
+  `-s`/`--summarize`، `-d`/`--max-depth` _N_، `-h`/`--human-readable`، `--si`،
+  `-b`/`--bytes`، `-k`، `-m`، `-B`/`--block-size` _SIZE_، `--apparent-size`،
+  `-c`/`--total`، `--time` (يعرض *deep mtime*)، `--time-style`، `--files`/`--count`،
+  `-S`/`--separate-dirs`، `-t`/`--threshold` _SIZE_، `-0`/`--null`، و`--sort`.
+
+*ncdu* [_خيارات_] [_DIR_]::
+  متصفح ncurses تفاعلي لاستخدام القرص من الفهرس (يحاكي *ncdu*(1)). يدعم
+  `--apparent-size`، `--si`، `-e`/`--extended`، `--show-itemcount`، `--show-mtime`،
+  `--show-percent`، `--graph-style`، `--sort`، `--hide-hidden`،
+  `--group-directories-first`، `-o` _FILE_ (تصدير JSON لـ ncdu)، و`-n`.
+
+*gdu* [_خيارات_] [_DIR_]::
+  متصفح تفاعلي وغير تفاعلي لاستخدام القرص من الفهرس (يحاكي *gdu*(1)). يدعم
+  `-a`/`--show-apparent-size`، `-B`/`--show-relative-size`، `-C`/`--show-item-count`،
+  `-M`/`--show-mtime`، `--si`، `-H`/`--no-hidden`، `-c`/`--no-color`،
+  `-n`/`--non-interactive`، `-s`/`--summarize`، `--no-prefix`، و`-o` _FILE_.
+
+*baobab* [_خيارات_] [_DIR_]::
+  محلل رسومي لاستخدام القرص (مخطط حلقات + خريطة شجرية + قائمة قابلة للفرز) مدعوم
+  بالفهرس. يدعم `-a`/`--apparent-size`، `--si`، و`--chart` `{rings,treemap}`.
+
+*info* [_خيارات_]::
+  يعرض موقع القاعدة وحجم الملف وحالة SQLite/FTS5 وعدد المدخلات وإحصائيات كل جذر.
+  يدعم `--json` و`--si` و`-b`/`--bytes`.
+
+*config* [_خيارات_]::
+  يعرض ملف الإعداد النشط ومسار `DATADIR` / القاعدة وإعدادات الاستثناء والجذور الفعالة.
+  يدعم `--init` (كتابة قالب `~/.config/dirindex/dirindex.conf`) و`--force` و`--json`.
+
+*version*::
+  طباعة معلومات الإصدار والترخيص.
+
+== Setuid Root (`dirindex-update`)
+
+*dirindex-update* هو مُطلق C صغير مُترجم مُصمَّم للتثبيت بصلاحية setuid root
+(`4755 root:root`) كي يتمكن المستخدمون العاديون من تشغيل تحديثات فهرس النظام
+`/var/lib/dirindex/dirindex.db`.
+
+عند التشغيل بصلاحيات مرتفعة، يزيل *dirindex-update* متغيرات البيئة الخطرة، ويشغّل
+Python في الوضع المعزول (`python3 -I`) على سكربت الإدخال المثبت، ويقرأ `/etc/dirindex.conf`
+فقط، ويتخلى نهائياً عن الصلاحيات عائداً إلى UID/GID الحقيقي عند تمرير مسار مخصص
+عبر `-d`/`--db` أو `-o`/`--output` أو `-c`/`--config`.
+
+== الملفات
+
+`/etc/dirindex.conf`::
+  ملف إعداد النظام العام (على غرار `/etc/updatedb.conf`). يدعم `DATADIR` و`ROOTS`
+  و`PRUNE_BIND_MOUNTS` و`PRUNEPATHS` و`PRUNENAMES` و`PRUNEFS` و`ONE_FILE_SYSTEM`
+  و`EXCLUDE_CACHES` و`WORLD_READABLE`.
+
+`${XDG_CONFIG_HOME:-~/.config}/dirindex/dirindex.conf`::
+  ملف إعداد المستخدم. يُستخدم تلقائياً للتشغيل العادي أو من مجلد بناء Meson.
+
+`/var/lib/dirindex/dirindex.db`::
+  قاعدة بيانات فهرس النظام الافتراضية (`DATADIR="/var/lib/dirindex"`).
+
+`${XDG_CACHE_HOME:-~/.cache}/dirindex/dirindex.db`::
+  قاعدة بيانات فهرس المستخدم / مجلد البناء الافتراضية.
+
+`/etc/cron.daily/dirindex`::
+  مهمة cron يومية للتحديثات التزايدية الدورية (تُتخطى تلقائياً عند تفعيل
+  `dirindex-update.timer` في systemd أو عند العمل على البطارية).
+
+`/usr/lib/systemd/system/dirindex-update.{service,timer}`::
+  وحدات خدمة ومؤقت يومي لـ systemd للتحديثات التزايدية الدورية.
+
+== انظر أيضاً
+
+*plocate*(1), *du*(1), *ncdu*(1), *gdu*(1), *baobab*(1)
+
+== المؤلف
+
+كتبه {project-author} <{project-email}>.
+
+== حقوق النشر
+
+حقوق النشر (C) {project-year}.
+ترخيص AGPL-3.0-or-later.
+هذا برنامج حر: يمكنك تعديله وإعادة توزيعه.
+لا يوجد أي ضمان في الحدود التي يسمح بها القانون.
+راجع ملف LICENSE في توزيعة المصدر للنص الكامل للترخيص، بما في ذلك البنود الإضافية
+التي تنص على معارضة هذا المشروع لاستغلال الذكاء الاصطناعي وهيمنته، ورفضه لتراخيص
+MIT غير الواعية وتراخيص BSD الساذجة سياسياً.

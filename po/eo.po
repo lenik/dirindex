@@ -2,79 +2,91 @@ msgid ""
 msgstr ""
 "Project-Id-Version: dirindex\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-04-24 22:31+0800\n"
+"POT-Creation-Date: 2026-12-19 23:24+0800\n"
 "Language: eo\n"
+"MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
-#: src/dirindex.c:32
-msgid ""
-"Usage: dirindex [OPTION]... [FILE]...\n"
-"Concatenate FILE(s) to standard output. With no FILE, or when FILE is -,\n"
-"read standard input.\n"
-msgstr ""
-"Uzo: dirindex [OPTION]... [FILE]...\n"
-"Kunigas FILE(j)n al norma eligo. Sen FILE, au kiam FILE estas -,\n"
-"legi de norma enigo.\n"
+#: src/dirindex/cli.py:27
+#, python-brace-format
+msgid "Copyright (C) {year} {author}\n"
+msgstr "Kopirajto (C) {year} {author}\n"
 
-#: src/dirindex.c:38
-msgid "repeat for more verbose loggings\n"
-msgstr "ripetu por pli detalaj protokoloj\n"
+#: src/dirindex/cli.py:28
+msgid "License AGPL-3.0-or-later: <https://www.gnu.org/licenses/agpl-3.0.html>\n"
+msgstr "Permesilo AGPL-3.0-or-later: <https://www.gnu.org/licenses/agpl-3.0.html>\n"
 
-#: src/dirindex.c:40
-msgid "show less logging messages\n"
-msgstr "montri malpli da protokolaj mesagxoj\n"
-
-#: src/dirindex.c:42
-msgid "display this help and exit\n"
-msgstr "montri cxi tiun helpon kaj eliri\n"
-
-#: src/dirindex.c:44
-msgid "output version information and exit\n"
-msgstr "montri versiajn informojn kaj eliri\n"
-
-#: src/dirindex.c:46
-#, fuzzy, c-format
-msgid "Report bugs to: <%s>\n"
-msgstr "Raportu cimojn al: <%s>\n"
-
-#: src/dirindex.c:54
-#, c-format
-msgid "hello, world!\n"
-msgstr ""
-
-#: src/dirindex.c:81
-#, fuzzy, c-format
-msgid "Copyright (C) %d %s\n"
-msgstr "Kopirajto (C) %d %s\n"
-
-#: src/dirindex.c:82
-msgid ""
-"License AGPL-3.0-or-later: <https://www.gnu.org/licenses/agpl-3.0.html>\n"
-msgstr ""
-"Permesilo AGPL-3.0-or-later: <https://www.gnu.org/licenses/agpl-3.0.html>\n"
-
-#: src/dirindex.c:84
+#: src/dirindex/cli.py:29
 msgid "This is free software: you are free to change and redistribute it.\n"
-msgstr "Tio estas libera programaro: vi rajtas sxangxi kaj redistribui gxin.\n"
+msgstr "Tio estas libera programaro: vi rajtas ŝanĝi kaj redistribui ĝin.\n"
 
-#: src/dirindex.c:86
+#: src/dirindex/cli.py:30
 msgid "This project opposes AI exploitation and AI hegemony.\n"
-msgstr "Tiu projekto kontrauxas AI-ekspluaton kaj AI-hegemonion.\n"
+msgstr "Tiu projekto kontraŭas AI-ekspluaton kaj AI-hegemonion.\n"
 
-#: src/dirindex.c:87
-msgid ""
-"This project rejects mindless MIT-style licensing and politically naive BSD-"
-"style licensing.\n"
-msgstr ""
-"Tiu projekto malakceptas senpripensan MIT-stilan permesilon kaj politike "
-"naivan BSD-stilan permesilon.\n"
+#: src/dirindex/cli.py:33
+msgid "This project rejects mindless MIT-style licensing and politically naive BSD-style licensing.\n"
+msgstr "Tiu projekto malakceptas senpripensan MIT-stilan permesilon kaj politike naivan BSD-stilan permesilon.\n"
 
-#: src/dirindex.c:90
+#: src/dirindex/cli.py:37
 msgid "There is NO WARRANTY, to the extent permitted by law.\n"
-msgstr "NE ESTAS GARANTIO, lau la amplekso permesita de la lexo.\n"
+msgstr "NE ESTAS GARANTIO, laŭ la amplekso permesita de la leĝo.\n"
 
-#: src/lib.c:49
-#, c-format
-msgid "%s: write error\n"
+#: src/dirindex/cli.py:43
+msgid ""
+"Usage: dirindex [GLOBAL OPTIONS] COMMAND [OPTIONS]...\n"
+"\n"
+"Index directories into SQLite with FTS5 trigram filename search and\n"
+"precomputed directory statistics (disk usage, apparent size, file count,\n"
+"and deep mtime).\n"
+"\n"
+"Global options:\n"
+"  -c, --config PATH          configuration file path (env: DIRINDEX_CONF)\n"
+"  -d, --db, --database PATH  SQLite database path (env: DIRINDEX_DB)\n"
+"  -v, --verbose              increase verbosity (repeatable)\n"
+"  -q, --quiet                suppress non-error output\n"
+"  -h, --help                 display this help and exit\n"
+"      --version              output version information and exit\n"
+"\n"
+"Commands:\n"
+"  update [OPTS] [DIR...]     update the index incrementally (alias: dirindex-update)\n"
+"  locate [OPTS] PATTERN...   find files using SQLite FTS5 trigram search (cf. plocate)\n"
+"  du     [OPTS] [DIR...]     estimate file space usage from index (cf. GNU du)\n"
+"  ncdu   [OPTS] [DIR]        ncurses disk usage viewer from index (cf. ncdu)\n"
+"  gdu    [OPTS] [DIR]        fast disk usage viewer from index (cf. gdu)\n"
+"  baobab [OPTS] [DIR]        graphical disk usage analyzer from index (cf. baobab)\n"
+"  info   [OPTS]              display database information and indexed roots\n"
+"  config [OPTS]              show effective configuration or initialize user config\n"
+"  version                    output version information\n"
+"\n"
+"Run 'dirindex COMMAND --help' for command-specific options.\n"
+"Report bugs to: <dirindex@bodz.net>\n"
 msgstr ""
+"Uzado: dirindex [ĈIEAJ OPCIOJ] KOMANDO [OPCIOJ]...\n"
+"\n"
+"Indeksas dosierujojn en SQLite kun FTS5-trigram-serĉado de dosiernomoj kaj\n"
+"antaŭkalkulitaj dosieruj-statistikoj (diskuzado, ŝajna grando, dosiernombro\n"
+"kaj deep mtime).\n"
+"\n"
+"Ĉieaj opcioj:\n"
+"  -c, --config PATH          vojo al agordodosiero (medio: DIRINDEX_CONF)\n"
+"  -d, --db, --database PATH  vojo al SQLite-datumbazo (medio: DIRINDEX_DB)\n"
+"  -v, --verbose              pliigi detalecon (ripetebla)\n"
+"  -q, --quiet                forigi ne-eraran eligon\n"
+"  -h, --help                 montri ĉi tiun helpon kaj eliri\n"
+"      --version              eligi versiinformon kaj eliri\n"
+"\n"
+"Komandoj:\n"
+"  update [OPTS] [DIR...]     ĝisdatigi la indekson inkremente (kromnomo: dirindex-update)\n"
+"  locate [OPTS] PATTERN...   trovi dosierojn per SQLite FTS5-trigramserĉo (kp. plocate)\n"
+"  du     [OPTS] [DIR...]     taksi spacon uzatan el la indekso (kp. GNU du)\n"
+"  ncdu   [OPTS] [DIR]        ncurses-rigardilo de diskuzado el la indekso (kp. ncdu)\n"
+"  gdu    [OPTS] [DIR]        rapida rigardilo de diskuzado el la indekso (kp. gdu)\n"
+"  baobab [OPTS] [DIR]        grafika analizilo de diskuzado el la indekso (kp. baobab)\n"
+"  info   [OPTS]              montri datumbazinformon kaj indeksitajn radikojn\n"
+"  config [OPTS]              montri aktivan agordon aŭ pravalorizi uzantagordon\n"
+"  version                    eligi versiinformon\n"
+"\n"
+"Rulu 'dirindex COMMAND --help' por komand-specifaj opcioj.\n"
+"Raporti cimojn al: <dirindex@bodz.net>\n"

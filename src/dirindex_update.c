@@ -24,7 +24,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <io.h>
+#include <process.h>
+#ifndef R_OK
+#define R_OK 4
+#endif
+#else
 #include <unistd.h>
+#endif
 
 #ifndef DIRINDEX_PYTHON_BIN
 #define DIRINDEX_PYTHON_BIN "/usr/bin/python3"
@@ -34,6 +42,7 @@
 #define DIRINDEX_UPDATE_ENTRY "/usr/share/dirindex/dirindex-update.py"
 #endif
 
+#ifndef _WIN32
 static int has_custom_db_or_conf_arg(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
@@ -98,14 +107,18 @@ static void sanitize_env_for_setuid(void) {
     }
     setenv("PATH", "/usr/sbin:/usr/bin:/sbin:/bin", 1);
 }
+#endif
 
 int main(int argc, char **argv) {
+    int is_setuid = 0;
+    int use_system_db = 0;
+
+#ifndef _WIN32
     uid_t ruid = getuid();
     uid_t euid = geteuid();
     gid_t rgid = getgid();
     gid_t egid = getegid();
-    int is_setuid = (ruid != euid) || (rgid != egid);
-    int use_system_db = 0;
+    is_setuid = (ruid != euid) || (rgid != egid);
 
     if (is_setuid) {
         sanitize_env_for_setuid();
@@ -123,6 +136,7 @@ int main(int argc, char **argv) {
             use_system_db = 1;
         }
     }
+#endif
 
     const char *script = DIRINDEX_UPDATE_ENTRY;
     if (!is_setuid && access(script, R_OK) != 0) {
@@ -147,7 +161,11 @@ int main(int argc, char **argv) {
     }
 
     size_t k = 0;
+#ifdef _WIN32
+    new_argv[k++] = (char *)"python3";
+#else
     new_argv[k++] = (char *)DIRINDEX_PYTHON_BIN;
+#endif
     new_argv[k++] = (char *)"-I";
     new_argv[k++] = (char *)script;
     if (use_system_db) {
@@ -163,8 +181,23 @@ int main(int argc, char **argv) {
     }
     new_argv[k] = NULL;
 
+#ifdef _WIN32
+    intptr_t rc = _spawnvp(_P_WAIT, "python3", (const char *const *)new_argv);
+    if (rc == -1) {
+        new_argv[0] = (char *)"python";
+        rc = _spawnvp(_P_WAIT, "python", (const char *const *)new_argv);
+    }
+    if (rc == -1) {
+        fprintf(stderr, "dirindex-update: spawn python failed: %s\n", strerror(errno));
+        free(new_argv);
+        return 127;
+    }
+    free(new_argv);
+    return (int)rc;
+#else
     execv(DIRINDEX_PYTHON_BIN, new_argv);
     fprintf(stderr, "dirindex-update: exec %s failed: %s\n", DIRINDEX_PYTHON_BIN, strerror(errno));
     free(new_argv);
     return 127;
+#endif
 }

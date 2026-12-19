@@ -1,0 +1,159 @@
+= dirindex(1)
+Lenik <dirindex@bodz.net>
+v{project-version}, {project-year}
+:doctype: manpage
+:manmanual: 用户命令
+:mansource: dirindex
+:man-linkstyle: blue R <>
+:nofooter:
+
+== 名称
+
+dirindex - 将目录索引至 SQLite，支持三元组文件名搜索与即时磁盘占用统计
+
+== 概要
+
+*dirindex* [_全局选项_] _命令_ [_选项_]...
+
+*dirindex-update* [_选项_] [_目录_]...
+
+== 描述
+
+*dirindex* 构建并增量维护一个索引指定目录树的 SQLite 数据库。它结合了
+SQLite FTS5 三元组索引（支持快速子串、通配符和正则表达式文件名搜索，灵感来自
+*plocate*(1)）以及预先计算的递归目录统计信息：
+
+* 已分配磁盘占用（*size*，来自 `st_blocks * 512`），
+* 表观大小（*apparent-size*，来自 `st_size`），
+* 递归文件数与子目录数，以及
+* *深度修改时间*（*deep mtime*，目录及其所有后代中的 `max(mtime)`）。
+
+由于目录聚合统计在更新期间增量维护（利用 `mtime` 避免重写未变更条目，
+并默认跳过未变更目录的 `scandir`），`du`、`ncdu`、`gdu` 和 `baobab`
+子命令几乎可以瞬间从索引中查看大型目录树。
+
+== 全局选项
+
+*-d, --db, --database* _路径_::
+  使用 _路径_ 作为 SQLite 数据库文件，覆盖 `DIRINDEX_DB`。
+  默认情况下，特权更新写入 `/var/lib/dirindex/dirindex.db`，
+  非特权更新写入 `${XDG_CACHE_HOME:-~/.cache}/dirindex/dirindex.db`。
+
+*-v, --verbose*::
+  增加输出详细程度；可重复指定以获取更多细节。
+
+*-q, --quiet*::
+  抑制非错误输出。
+
+*-h, --help*::
+  打印用法摘要并正常退出。
+
+*--version*::
+  打印版本与许可证信息并正常退出。
+
+== 命令
+
+*update* [_选项_] [_目录_]...::
+  *dirindex-update* 的别名。利用 `mtime` 增量索引或刷新 _目录_。
+  未指定 _目录_ 时，刷新数据库中已存储的所有根目录（或以 root 运行时刷新
+  `/etc/dirindex.conf` 中配置的根目录）。支持 `-x`/`--one-file-system`、
+  `--exclude` _模式_、`--prune` _路径_、`--no-default-prunes`、
+  `-m`/`--fast`/`--mtime-skip`、`--check-files`、`-f`/`--full`、
+  `--exclude-caches`、`--remove-root` _目录_、`--vacuum` 和 `--progress`。
+  启用 `--progress` 后，会在标准错误输出实时状态行（已访问目录数、新增/更新/删除计数、
+  已用时间和当前目录）；当标准错误不是终端时，每隔几秒输出一行纯文本进度。
++
+每个 _目录_ 在单个 SQLite 事务中更新。按下 *Ctrl+C* 可保持数据库一致：
+被中断目录的部分更改会被回滚，此前已完成的目录仍保持已索引状态，命令以状态码 130 退出。
+即使进程被直接强制终止（例如 *SIGKILL*），数据库也保持一致，因为未提交的更改永不可见。
+再次运行更新即可继续。
+
+*locate* [_选项_] _模式_...::
+  使用 SQLite FTS5 三元组索引搜索已索引路径（类似 *plocate*(1)）。多个模式之间取逻辑与。
+  普通模式匹配子串；包含 `*`、`?` 或 `[` 的模式按通配符匹配；`-r`/`--regex` 启用正则表达式。
+  支持 `-b`/`--basename`、`-w`/`--wholename`、`-i`/`--ignore-case`、`-c`/`--count`、
+  `-l`/`--limit` _N_、`-0`/`--null`、`-e`/`--existing`、`-t`/`--type` `{f,d,l}`、
+  `-L`/`--long`、`--si` 以及 `-P`/`--prefix` _目录_。
+
+*du* [_选项_] [_目录_]...::
+  使用预计算的索引合计模拟 GNU *du*(1)。支持 `-a`/`--all`、`-s`/`--summarize`、
+  `-d`/`--max-depth` _N_、`-h`/`--human-readable`、`--si`、`-b`/`--bytes`、`-k`、`-m`、
+  `-B`/`--block-size` _大小_、`--apparent-size`、`-c`/`--total`、`--time`（显示 *deep mtime*）、
+  `--time-style`、`--files`/`--count`、`-S`/`--separate-dirs`、`-t`/`--threshold` _大小_、
+  `-0`/`--null` 和 `--sort`。
+
+*ncdu* [_选项_] [_目录_]::
+  基于索引的交互式 ncurses 磁盘占用浏览器，模拟 *ncdu*(1)。
+  支持 `--apparent-size`、`--si`、`-e`/`--extended`、`--show-itemcount`、
+  `--show-mtime`、`--show-percent`、`--graph-style`、`--sort`、`--hide-hidden`、
+  `--group-directories-first`、`-o` _文件_（ncdu JSON 导出）和 `-n`。
+
+*gdu* [_选项_] [_目录_]::
+  基于索引的交互式与非交互式磁盘占用浏览器，模拟 *gdu*(1)。
+  支持 `-a`/`--show-apparent-size`、`-B`/`--show-relative-size`、
+  `-C`/`--show-item-count`、`-M`/`--show-mtime`、`--si`、`-H`/`--no-hidden`、
+  `-c`/`--no-color`、`-n`/`--non-interactive`、`-s`/`--summarize`、
+  `--no-prefix` 和 `-o` _文件_。
+
+*baobab* [_选项_] [_目录_]::
+  基于索引的图形化磁盘占用分析器（环形旭日图 + 矩形树图 + 可排序文件夹列表）。
+  支持 `-a`/`--apparent-size`、`--si` 和 `--chart` `{rings,treemap}`。
+
+*info* [_选项_]::
+  显示数据库位置、文件大小、SQLite/FTS5 三元组状态、条目计数及各根目录统计信息。
+  支持 `--json`、`--si` 和 `-b`/`--bytes`。
+
+*config* [_选项_]::
+  显示当前生效的配置文件、解析后的 `DATADIR` / 数据库路径以及剪枝与根目录配置。
+  支持 `--init`（写入模板 `~/.config/dirindex/dirindex.conf`）、`--force` 和 `--json`。
+
+*version*::
+  输出版本和许可证信息。
+
+== Setuid Root（`dirindex-update`）
+
+*dirindex-update* 是一个小型编译版 C 启动器，设计为以 setuid root（`4755 root:root`）
+安装，使非特权用户也能触发更新系统索引数据库 `/var/lib/dirindex/dirindex.db`。
+
+在提权运行时，*dirindex-update* 会清除危险环境变量，以隔离模式（`python3 -I`）调用
+固定安装的入口脚本，仅读取 `/etc/dirindex.conf`；若传入自定义的 `-d`/`--db`、
+`-o`/`--output` 或 `-c`/`--config` 路径，则会不可逆地降权回到真实 UID/GID。
+
+== 文件
+
+`/etc/dirindex.conf`::
+  系统级配置文件（参照 `/etc/updatedb.conf` 设计）。支持 `DATADIR`、`ROOTS`、
+  `PRUNE_BIND_MOUNTS`、`PRUNEPATHS`、`PRUNENAMES`、`PRUNEFS`、
+  `ONE_FILE_SYSTEM`、`EXCLUDE_CACHES` 和 `WORLD_READABLE`。
+
+`${XDG_CONFIG_HOME:-~/.config}/dirindex/dirindex.conf`::
+  用户级配置文件。非特权运行及直接从 Meson 构建目录运行时自动使用。
+
+`/var/lib/dirindex/dirindex.db`::
+  默认系统级索引数据库（`DATADIR="/var/lib/dirindex"`）。
+
+`${XDG_CACHE_HOME:-~/.cache}/dirindex/dirindex.db`::
+  默认用户级与构建目录索引数据库。
+
+`/etc/cron.daily/dirindex`::
+  每日定期增量更新的 cron 任务（若 systemd 下已启用 `dirindex-update.timer` 或处于电池供电则自动跳过）。
+
+`/usr/lib/systemd/system/dirindex-update.{service,timer}`::
+  用于定期增量更新的 systemd 服务与每日定时器单元。
+
+== 另见
+
+*plocate*(1), *du*(1), *ncdu*(1), *gdu*(1), *baobab*(1)
+
+== 作者
+
+由 {project-author} <{project-email}> 编写。
+
+== 版权
+
+版权所有 (C) {project-year}。
+许可证 AGPL-3.0-or-later。
+这是自由软件：你可以自由修改并重新分发。
+在法律允许范围内，不提供任何担保。
+完整许可证文本请参阅源码分发包中的 LICENSE 文件，其中包括附加条款：
+本项目反对 AI 剥削与 AI 霸权，拒绝无脑 MIT 式许可证与政治愚蠢 BSD 式许可证。

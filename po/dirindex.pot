@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-08-20 09:03+0800\n"
+"POT-Creation-Date: 2026-12-19 23:24+0800\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -17,58 +17,67 @@ msgstr ""
 "Content-Type: text/plain; charset=CHARSET\n"
 "Content-Transfer-Encoding: 8bit\n"
 
-#: src/dirindex.py:16
-msgid ""
-"Usage: dirindex [OPTION]... [FILE]...\n"
-"Concatenate FILE(s) to standard output. With no FILE, or when FILE is -,\n"
-"read standard input.\n"
-msgstr ""
-
-#: src/dirindex.py:22
-msgid "repeat for more verbose loggings\n"
-msgstr ""
-
-#: src/dirindex.py:24
-msgid "show less logging messages\n"
-msgstr ""
-
-#: src/dirindex.py:26
-msgid "display this help and exit\n"
-msgstr ""
-
-#: src/dirindex.py:28
-msgid "output version information and exit\n"
-msgstr ""
-
-#: src/dirindex.py:30
-#, python-brace-format
-msgid "Report bugs to: <{email}>\n"
-msgstr ""
-
-#: src/dirindex.py:35
+#: src/dirindex/cli.py:27
 #, python-brace-format
 msgid "Copyright (C) {year} {author}\n"
 msgstr ""
 
-#: src/dirindex.py:36
+#: src/dirindex/cli.py:28
 msgid ""
 "License AGPL-3.0-or-later: <https://www.gnu.org/licenses/agpl-3.0.html>\n"
 msgstr ""
 
-#: src/dirindex.py:37
+#: src/dirindex/cli.py:29
 msgid "This is free software: you are free to change and redistribute it.\n"
 msgstr ""
 
-#: src/dirindex.py:38
+#: src/dirindex/cli.py:30
 msgid "This project opposes AI exploitation and AI hegemony.\n"
 msgstr ""
 
-#: src/dirindex.py:41
+#: src/dirindex/cli.py:33
 msgid ""
 "This project rejects mindless MIT-style licensing and politically naive BSD-"
 "style licensing.\n"
 msgstr ""
 
-#: src/dirindex.py:45
+#: src/dirindex/cli.py:37
 msgid "There is NO WARRANTY, to the extent permitted by law.\n"
+msgstr ""
+
+#: src/dirindex/cli.py:43
+msgid ""
+"Usage: dirindex [GLOBAL OPTIONS] COMMAND [OPTIONS]...\n"
+"\n"
+"Index directories into SQLite with FTS5 trigram filename search and\n"
+"precomputed directory statistics (disk usage, apparent size, file count,\n"
+"and deep mtime).\n"
+"\n"
+"Global options:\n"
+"  -c, --config PATH          configuration file path (env: DIRINDEX_CONF)\n"
+"  -d, --db, --database PATH  SQLite database path (env: DIRINDEX_DB)\n"
+"  -v, --verbose              increase verbosity (repeatable)\n"
+"  -q, --quiet                suppress non-error output\n"
+"  -h, --help                 display this help and exit\n"
+"      --version              output version information and exit\n"
+"\n"
+"Commands:\n"
+"  update [OPTS] [DIR...]     update the index incrementally (alias: dirindex-"
+"update)\n"
+"  locate [OPTS] PATTERN...   find files using SQLite FTS5 trigram search "
+"(cf. plocate)\n"
+"  du     [OPTS] [DIR...]     estimate file space usage from index (cf. GNU "
+"du)\n"
+"  ncdu   [OPTS] [DIR]        ncurses disk usage viewer from index (cf. "
+"ncdu)\n"
+"  gdu    [OPTS] [DIR]        fast disk usage viewer from index (cf. gdu)\n"
+"  baobab [OPTS] [DIR]        graphical disk usage analyzer from index (cf. "
+"baobab)\n"
+"  info   [OPTS]              display database information and indexed roots\n"
+"  config [OPTS]              show effective configuration or initialize user "
+"config\n"
+"  version                    output version information\n"
+"\n"
+"Run 'dirindex COMMAND --help' for command-specific options.\n"
+"Report bugs to: <dirindex@bodz.net>\n"
 msgstr ""

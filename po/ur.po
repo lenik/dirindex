@@ -1,83 +1,92 @@
-# Urdu translations for dirindex package.
-# Copyright (C) 2026 THE dirindex'S COPYRIGHT HOLDER
-# This file is distributed under the same license as the dirindex package.
-# Automatically generated, 2026.
-#
 msgid ""
 msgstr ""
-"Project-Id-Version: dirindex 3b1f339-dirty\n"
+"Project-Id-Version: dirindex\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-04-24 22:31+0800\n"
-"PO-Revision-Date: 2026-04-24 22:31+0800\n"
-"Last-Translator: Automatically generated\n"
-"Language-Team: none\n"
+"POT-Creation-Date: 2026-12-19 23:24+0800\n"
 "Language: ur\n"
 "MIME-Version: 1.0\n"
-"Content-Type: text/plain; charset=ASCII\n"
+"Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
-#: src/dirindex.c:32
-msgid ""
-"Usage: dirindex [OPTION]... [FILE]...\n"
-"Concatenate FILE(s) to standard output. With no FILE, or when FILE is -,\n"
-"read standard input.\n"
-msgstr ""
+#: src/dirindex/cli.py:27
+#, python-brace-format
+msgid "Copyright (C) {year} {author}\n"
+msgstr "کاپی رائٹ (C) {year} {author}\n"
 
-#: src/dirindex.c:38
-msgid "repeat for more verbose loggings\n"
-msgstr ""
+#: src/dirindex/cli.py:28
+msgid "License AGPL-3.0-or-later: <https://www.gnu.org/licenses/agpl-3.0.html>\n"
+msgstr "لائسنس AGPL-3.0-or-later: <https://www.gnu.org/licenses/agpl-3.0.html>\n"
 
-#: src/dirindex.c:40
-msgid "show less logging messages\n"
-msgstr ""
-
-#: src/dirindex.c:42
-msgid "display this help and exit\n"
-msgstr ""
-
-#: src/dirindex.c:44
-msgid "output version information and exit\n"
-msgstr ""
-
-#: src/dirindex.c:46
-#, c-format
-msgid "Report bugs to: <%s>\n"
-msgstr ""
-
-#: src/dirindex.c:54
-#, c-format
-msgid "hello, world!\n"
-msgstr ""
-
-#: src/dirindex.c:81
-#, c-format
-msgid "Copyright (C) %d %s\n"
-msgstr ""
-
-#: src/dirindex.c:82
-msgid ""
-"License AGPL-3.0-or-later: <https://www.gnu.org/licenses/agpl-3.0.html>\n"
-msgstr ""
-
-#: src/dirindex.c:84
+#: src/dirindex/cli.py:29
 msgid "This is free software: you are free to change and redistribute it.\n"
-msgstr ""
+msgstr "یہ آزاد سافٹ ویئر ہے: آپ اسے تبدیل کرنے اور دوبارہ تقسیم کرنے کے لیے آزاد ہیں۔\n"
 
-#: src/dirindex.c:86
+#: src/dirindex/cli.py:30
 msgid "This project opposes AI exploitation and AI hegemony.\n"
-msgstr ""
+msgstr "یہ منصوبہ AI استحصال اور AI بالادستی کی مخالفت کرتا ہے۔\n"
 
-#: src/dirindex.c:87
-msgid ""
-"This project rejects mindless MIT-style licensing and politically naive BSD-"
-"style licensing.\n"
-msgstr ""
+#: src/dirindex/cli.py:33
+msgid "This project rejects mindless MIT-style licensing and politically naive BSD-style licensing.\n"
+msgstr "یہ منصوبہ بے سوچے سمجھے MIT طرز کے لائسنس اور سیاسی طور پر سادہ لوح BSD طرز کے لائسنس کو مسترد کرتا ہے۔\n"
 
-#: src/dirindex.c:90
+#: src/dirindex/cli.py:37
 msgid "There is NO WARRANTY, to the extent permitted by law.\n"
-msgstr ""
+msgstr "قانون کی اجازت کی حد تک کوئی وارنٹی نہیں ہے۔\n"
 
-#: src/lib.c:49
-#, c-format
-msgid "%s: write error\n"
+#: src/dirindex/cli.py:43
+msgid ""
+"Usage: dirindex [GLOBAL OPTIONS] COMMAND [OPTIONS]...\n"
+"\n"
+"Index directories into SQLite with FTS5 trigram filename search and\n"
+"precomputed directory statistics (disk usage, apparent size, file count,\n"
+"and deep mtime).\n"
+"\n"
+"Global options:\n"
+"  -c, --config PATH          configuration file path (env: DIRINDEX_CONF)\n"
+"  -d, --db, --database PATH  SQLite database path (env: DIRINDEX_DB)\n"
+"  -v, --verbose              increase verbosity (repeatable)\n"
+"  -q, --quiet                suppress non-error output\n"
+"  -h, --help                 display this help and exit\n"
+"      --version              output version information and exit\n"
+"\n"
+"Commands:\n"
+"  update [OPTS] [DIR...]     update the index incrementally (alias: dirindex-update)\n"
+"  locate [OPTS] PATTERN...   find files using SQLite FTS5 trigram search (cf. plocate)\n"
+"  du     [OPTS] [DIR...]     estimate file space usage from index (cf. GNU du)\n"
+"  ncdu   [OPTS] [DIR]        ncurses disk usage viewer from index (cf. ncdu)\n"
+"  gdu    [OPTS] [DIR]        fast disk usage viewer from index (cf. gdu)\n"
+"  baobab [OPTS] [DIR]        graphical disk usage analyzer from index (cf. baobab)\n"
+"  info   [OPTS]              display database information and indexed roots\n"
+"  config [OPTS]              show effective configuration or initialize user config\n"
+"  version                    output version information\n"
+"\n"
+"Run 'dirindex COMMAND --help' for command-specific options.\n"
+"Report bugs to: <dirindex@bodz.net>\n"
 msgstr ""
+"استعمال: dirindex [عالمی اختیارات] کمانڈ [اختیارات]...\n"
+"\n"
+"FTS5 ٹرائی گرام فائل نام تلاش اور پہلے سے حساب شدہ ڈائریکٹری اعدادوشمار\n"
+"(ڈسک کا استعمال، ظاہری حجم، فائلوں کی تعداد اور deep mtime) کے ساتھ\n"
+"ڈائریکٹریوں کو SQLite میں فہرست بند کرتا ہے۔\n"
+"\n"
+"عالمی اختیارات:\n"
+"  -c, --config PATH          کنفیگریشن فائل کا راستہ (env: DIRINDEX_CONF)\n"
+"  -d, --db, --database PATH  SQLite ڈیٹا بیس کا راستہ (env: DIRINDEX_DB)\n"
+"  -v, --verbose              تفصیلی آؤٹ پٹ بڑھائیں (دہرایا جا سکتا ہے)\n"
+"  -q, --quiet                غیر خرابی آؤٹ پٹ بند کریں\n"
+"  -h, --help                 یہ مدد دکھائیں اور باہر نکلیں\n"
+"      --version              ورژن کی معلومات دکھائیں اور باہر نکلیں\n"
+"\n"
+"کمانڈز:\n"
+"  update [OPTS] [DIR...]     فہرست کو بتدریج اپ ڈیٹ کریں (متبادل: dirindex-update)\n"
+"  locate [OPTS] PATTERN...   SQLite FTS5 ٹرائی گرام تلاش سے فائلیں ڈھونڈیں (plocate کی طرح)\n"
+"  du     [OPTS] [DIR...]     فہرست سے ڈسک کی جگہ کا اندازہ لگائیں (GNU du کی طرح)\n"
+"  ncdu   [OPTS] [DIR]        فہرست سے ncurses ڈسک استعمال ناظر (ncdu کی طرح)\n"
+"  gdu    [OPTS] [DIR]        فہرست سے تیز ڈسک استعمال ناظر (gdu کی طرح)\n"
+"  baobab [OPTS] [DIR]        فہرست سے گرافیکل ڈسک استعمال تجزیہ کار (baobab کی طرح)\n"
+"  info   [OPTS]              ڈیٹا بیس کی معلومات اور فہرست شدہ روٹس دکھائیں\n"
+"  config [OPTS]              نافذ کنفیگریشن دکھائیں یا صارف کنفیگریشن بنائیں\n"
+"  version                    ورژن کی معلومات دکھائیں\n"
+"\n"
+"کمانڈ کے مخصوص اختیارات کے لیے 'dirindex COMMAND --help' چلائیں۔\n"
+"خرابی کی اطلاع بھیجیں: <dirindex@bodz.net>\n"

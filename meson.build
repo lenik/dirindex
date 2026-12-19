@@ -50,17 +50,21 @@ py_sources = files(
     'src/dirindex/__init__.py',
     'src/dirindex/__main__.py',
     'src/dirindex/baobab.py',
+    'src/dirindex/baobab_layout.py',
     'src/dirindex/cli.py',
+    'src/dirindex/cli_update.py',
     'src/dirindex/config.py',
     'src/dirindex/db.py',
     'src/dirindex/du.py',
     'src/dirindex/formatters.py',
     'src/dirindex/i18n.py',
     'src/dirindex/indexer.py',
+    'src/dirindex/indexer_ops.py',
     'src/dirindex/info.py',
     'src/dirindex/locate.py',
     'src/dirindex/progress.py',
     'src/dirindex/tui.py',
+    'src/dirindex/tui_curses.py',
 )
 
 install_data(
@@ -147,24 +151,7 @@ install_data(
     install_dir: pkgdocdir,
 )
 
-custom_target(
-    'dirindex-man',
-    input: 'man/dirindex.adoc',
-    output: 'dirindex.1',
-    command: [
-        asciidoctor,
-        '-b', 'manpage',
-        '-a', 'project-version=' + meson.project_version(),
-        '-a', 'project-year=@0@'.format(project_year),
-        '-a', 'project-author=' + project_author,
-        '-a', 'project-email=' + project_email,
-        '-o', '@OUTPUT@',
-        '@INPUT@',
-    ],
-    build_by_default: true,
-    install: true,
-    install_dir: mandir / 'man1',
-)
+subdir('man')
 
 test(
     'python-unit',
@@ -211,7 +198,7 @@ run_target(
             sudo ln -sfn "@BUILD_ROOT@/dirindex" "$bindir/dirindex"
             sudo ln -sfn "@BUILD_ROOT@/dirindex" "$bindir/dirindex-locate"
             sudo ln -sfn "@BUILD_ROOT@/dirindex-update" "$bindir/dirindex-update"
-            sudo ln -sfn "@BUILD_ROOT@/dirindex.1" "$mandir/man1/dirindex.1"
+            sudo ln -sfn "@BUILD_ROOT@/man/dirindex.1" "$mandir/man1/dirindex.1"
             sudo ln -sfn "@SOURCE_ROOT@/dirindex.bash" "$datadir/bash-completion/completions/dirindex"
             printf "Symlinks installed under %s\n" "$prefix"
         '''.format(get_option('prefix'), bindir, datadir, mandir),

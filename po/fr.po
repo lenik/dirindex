@@ -2,81 +2,91 @@ msgid ""
 msgstr ""
 "Project-Id-Version: dirindex\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-04-24 22:31+0800\n"
+"POT-Creation-Date: 2026-12-19 23:24+0800\n"
 "Language: fr\n"
+"MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
-#: src/dirindex.c:32
-msgid ""
-"Usage: dirindex [OPTION]... [FILE]...\n"
-"Concatenate FILE(s) to standard output. With no FILE, or when FILE is -,\n"
-"read standard input.\n"
-msgstr ""
-"Utilisation : dirindex [OPTION]... [FILE]...\n"
-"Concatene les FILE(s) vers la sortie standard. Sans FILE, ou si FILE vaut "
-"-,\n"
-"lit l'entree standard.\n"
+#: src/dirindex/cli.py:27
+#, python-brace-format
+msgid "Copyright (C) {year} {author}\n"
+msgstr "Droits d'auteur (C) {year} {author}\n"
 
-#: src/dirindex.c:38
-msgid "repeat for more verbose loggings\n"
-msgstr "repeter pour obtenir des journaux plus verbeux\n"
+#: src/dirindex/cli.py:28
+msgid "License AGPL-3.0-or-later: <https://www.gnu.org/licenses/agpl-3.0.html>\n"
+msgstr "Licence AGPL-3.0-or-later : <https://www.gnu.org/licenses/agpl-3.0.html>\n"
 
-#: src/dirindex.c:40
-msgid "show less logging messages\n"
-msgstr "afficher moins de messages de journal\n"
-
-#: src/dirindex.c:42
-msgid "display this help and exit\n"
-msgstr "afficher cette aide et quitter\n"
-
-#: src/dirindex.c:44
-msgid "output version information and exit\n"
-msgstr "afficher les informations de version et quitter\n"
-
-#: src/dirindex.c:46
-#, fuzzy, c-format
-msgid "Report bugs to: <%s>\n"
-msgstr "Signaler les bugs a : <%s>\n"
-
-#: src/dirindex.c:54
-#, c-format
-msgid "hello, world!\n"
-msgstr ""
-
-#: src/dirindex.c:81
-#, fuzzy, c-format
-msgid "Copyright (C) %d %s\n"
-msgstr "Copyright (C) %d %s\n"
-
-#: src/dirindex.c:82
-msgid ""
-"License AGPL-3.0-or-later: <https://www.gnu.org/licenses/agpl-3.0.html>\n"
-msgstr ""
-"Licence AGPL-3.0-or-later : <https://www.gnu.org/licenses/agpl-3.0.html>\n"
-
-#: src/dirindex.c:84
+#: src/dirindex/cli.py:29
 msgid "This is free software: you are free to change and redistribute it.\n"
 msgstr "Ce logiciel est libre : vous pouvez le modifier et le redistribuer.\n"
 
-#: src/dirindex.c:86
+#: src/dirindex/cli.py:30
 msgid "This project opposes AI exploitation and AI hegemony.\n"
-msgstr ""
-"Ce projet s'oppose a l'exploitation par l'IA et a l'hegemonie de l'IA.\n"
+msgstr "Ce projet s'oppose à l'exploitation par l'IA et à l'hégémonie de l'IA.\n"
 
-#: src/dirindex.c:87
-msgid ""
-"This project rejects mindless MIT-style licensing and politically naive BSD-"
-"style licensing.\n"
-msgstr ""
-"Ce projet rejette les licences de type MIT sans reflexion et les licences de "
-"type BSD politiquement naives.\n"
+#: src/dirindex/cli.py:33
+msgid "This project rejects mindless MIT-style licensing and politically naive BSD-style licensing.\n"
+msgstr "Ce projet rejette les licences de type MIT sans réflexion et les licences de type BSD politiquement naïves.\n"
 
-#: src/dirindex.c:90
+#: src/dirindex/cli.py:37
 msgid "There is NO WARRANTY, to the extent permitted by law.\n"
 msgstr "AUCUNE GARANTIE n'est fournie, dans les limites permises par la loi.\n"
 
-#: src/lib.c:49
-#, c-format
-msgid "%s: write error\n"
+#: src/dirindex/cli.py:43
+msgid ""
+"Usage: dirindex [GLOBAL OPTIONS] COMMAND [OPTIONS]...\n"
+"\n"
+"Index directories into SQLite with FTS5 trigram filename search and\n"
+"precomputed directory statistics (disk usage, apparent size, file count,\n"
+"and deep mtime).\n"
+"\n"
+"Global options:\n"
+"  -c, --config PATH          configuration file path (env: DIRINDEX_CONF)\n"
+"  -d, --db, --database PATH  SQLite database path (env: DIRINDEX_DB)\n"
+"  -v, --verbose              increase verbosity (repeatable)\n"
+"  -q, --quiet                suppress non-error output\n"
+"  -h, --help                 display this help and exit\n"
+"      --version              output version information and exit\n"
+"\n"
+"Commands:\n"
+"  update [OPTS] [DIR...]     update the index incrementally (alias: dirindex-update)\n"
+"  locate [OPTS] PATTERN...   find files using SQLite FTS5 trigram search (cf. plocate)\n"
+"  du     [OPTS] [DIR...]     estimate file space usage from index (cf. GNU du)\n"
+"  ncdu   [OPTS] [DIR]        ncurses disk usage viewer from index (cf. ncdu)\n"
+"  gdu    [OPTS] [DIR]        fast disk usage viewer from index (cf. gdu)\n"
+"  baobab [OPTS] [DIR]        graphical disk usage analyzer from index (cf. baobab)\n"
+"  info   [OPTS]              display database information and indexed roots\n"
+"  config [OPTS]              show effective configuration or initialize user config\n"
+"  version                    output version information\n"
+"\n"
+"Run 'dirindex COMMAND --help' for command-specific options.\n"
+"Report bugs to: <dirindex@bodz.net>\n"
 msgstr ""
+"Utilisation : dirindex [OPTIONS GLOBALES] COMMANDE [OPTIONS]...\n"
+"\n"
+"Indexer des répertoires dans SQLite avec recherche de noms par trigrammes FTS5\n"
+"et statistiques de répertoires précalculées (espace disque, taille apparente,\n"
+"nombre de fichiers et deep mtime).\n"
+"\n"
+"Options globales :\n"
+"  -c, --config PATH          chemin du fichier de configuration (env : DIRINDEX_CONF)\n"
+"  -d, --db, --database PATH  chemin de la base SQLite (env : DIRINDEX_DB)\n"
+"  -v, --verbose              augmenter la verbosité (répétable)\n"
+"  -q, --quiet                supprimer les sorties non liées aux erreurs\n"
+"  -h, --help                 afficher cette aide et quitter\n"
+"      --version              afficher les informations de version et quitter\n"
+"\n"
+"Commandes :\n"
+"  update [OPTS] [DIR...]     mettre à jour l'index incrémentalement (alias : dirindex-update)\n"
+"  locate [OPTS] PATTERN...   rechercher des fichiers par trigrammes SQLite FTS5 (cf. plocate)\n"
+"  du     [OPTS] [DIR...]     estimer l'espace disque depuis l'index (cf. GNU du)\n"
+"  ncdu   [OPTS] [DIR]        explorateur ncurses d'espace disque depuis l'index (cf. ncdu)\n"
+"  gdu    [OPTS] [DIR]        explorateur rapide d'espace disque depuis l'index (cf. gdu)\n"
+"  baobab [OPTS] [DIR]        analyseur graphique d'espace disque depuis l'index (cf. baobab)\n"
+"  info   [OPTS]              afficher les informations de la base et les racines indexées\n"
+"  config [OPTS]              afficher la configuration effective ou initialiser la config utilisateur\n"
+"  version                    afficher les informations de version\n"
+"\n"
+"Exécutez 'dirindex COMMAND --help' pour les options propres à chaque commande.\n"
+"Signaler les bogues à : <dirindex@bodz.net>\n"

@@ -2,76 +2,90 @@ msgid ""
 msgstr ""
 "Project-Id-Version: dirindex\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-04-24 22:31+0800\n"
+"POT-Creation-Date: 2026-12-19 23:24+0800\n"
 "Language: zh_TW\n"
+"MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
-#: src/dirindex.c:32
-msgid ""
-"Usage: dirindex [OPTION]... [FILE]...\n"
-"Concatenate FILE(s) to standard output. With no FILE, or when FILE is -,\n"
-"read standard input.\n"
-msgstr ""
-"用法：dirindex [選項]... [檔案]...\n"
-"將檔案內容串接後輸出到標準輸出。若未提供檔案，或檔案為 -，\n"
-"則從標準輸入讀取。\n"
+#: src/dirindex/cli.py:27
+#, python-brace-format
+msgid "Copyright (C) {year} {author}\n"
+msgstr "版權所有 (C) {year} {author}\n"
 
-#: src/dirindex.c:38
-msgid "repeat for more verbose loggings\n"
-msgstr "重複使用以顯示更多詳細日誌\n"
-
-#: src/dirindex.c:40
-msgid "show less logging messages\n"
-msgstr "顯示較少的日誌訊息\n"
-
-#: src/dirindex.c:42
-msgid "display this help and exit\n"
-msgstr "顯示此說明並結束\n"
-
-#: src/dirindex.c:44
-msgid "output version information and exit\n"
-msgstr "輸出版本資訊並結束\n"
-
-#: src/dirindex.c:46
-#, fuzzy, c-format
-msgid "Report bugs to: <%s>\n"
-msgstr "回報問題到：<%s>\n"
-
-#: src/dirindex.c:54
-#, c-format
-msgid "hello, world!\n"
-msgstr ""
-
-#: src/dirindex.c:81
-#, fuzzy, c-format
-msgid "Copyright (C) %d %s\n"
-msgstr "版權所有 (C) %d %s\n"
-
-#: src/dirindex.c:82
-msgid ""
-"License AGPL-3.0-or-later: <https://www.gnu.org/licenses/agpl-3.0.html>\n"
+#: src/dirindex/cli.py:28
+msgid "License AGPL-3.0-or-later: <https://www.gnu.org/licenses/agpl-3.0.html>\n"
 msgstr "授權 AGPL-3.0-or-later：<https://www.gnu.org/licenses/agpl-3.0.html>\n"
 
-#: src/dirindex.c:84
+#: src/dirindex/cli.py:29
 msgid "This is free software: you are free to change and redistribute it.\n"
 msgstr "這是自由軟體：你可以自由修改並再散布。\n"
 
-#: src/dirindex.c:86
+#: src/dirindex/cli.py:30
 msgid "This project opposes AI exploitation and AI hegemony.\n"
 msgstr "本專案反對 AI 剝削與 AI 霸權。\n"
 
-#: src/dirindex.c:87
-msgid ""
-"This project rejects mindless MIT-style licensing and politically naive BSD-"
-"style licensing.\n"
+#: src/dirindex/cli.py:33
+msgid "This project rejects mindless MIT-style licensing and politically naive BSD-style licensing.\n"
 msgstr "本專案反對無腦 MIT 式授權與政治愚蠢 BSD 式授權。\n"
 
-#: src/dirindex.c:90
+#: src/dirindex/cli.py:37
 msgid "There is NO WARRANTY, to the extent permitted by law.\n"
 msgstr "在法律允許範圍內，不提供任何保證。\n"
 
-#: src/lib.c:49
-#, c-format
-msgid "%s: write error\n"
+#: src/dirindex/cli.py:43
+msgid ""
+"Usage: dirindex [GLOBAL OPTIONS] COMMAND [OPTIONS]...\n"
+"\n"
+"Index directories into SQLite with FTS5 trigram filename search and\n"
+"precomputed directory statistics (disk usage, apparent size, file count,\n"
+"and deep mtime).\n"
+"\n"
+"Global options:\n"
+"  -c, --config PATH          configuration file path (env: DIRINDEX_CONF)\n"
+"  -d, --db, --database PATH  SQLite database path (env: DIRINDEX_DB)\n"
+"  -v, --verbose              increase verbosity (repeatable)\n"
+"  -q, --quiet                suppress non-error output\n"
+"  -h, --help                 display this help and exit\n"
+"      --version              output version information and exit\n"
+"\n"
+"Commands:\n"
+"  update [OPTS] [DIR...]     update the index incrementally (alias: dirindex-update)\n"
+"  locate [OPTS] PATTERN...   find files using SQLite FTS5 trigram search (cf. plocate)\n"
+"  du     [OPTS] [DIR...]     estimate file space usage from index (cf. GNU du)\n"
+"  ncdu   [OPTS] [DIR]        ncurses disk usage viewer from index (cf. ncdu)\n"
+"  gdu    [OPTS] [DIR]        fast disk usage viewer from index (cf. gdu)\n"
+"  baobab [OPTS] [DIR]        graphical disk usage analyzer from index (cf. baobab)\n"
+"  info   [OPTS]              display database information and indexed roots\n"
+"  config [OPTS]              show effective configuration or initialize user config\n"
+"  version                    output version information\n"
+"\n"
+"Run 'dirindex COMMAND --help' for command-specific options.\n"
+"Report bugs to: <dirindex@bodz.net>\n"
 msgstr ""
+"用法：dirindex [全域選項] 命令 [選項]...\n"
+"\n"
+"將目錄索引至 SQLite，提供 FTS5 三元組檔名搜尋與預先計算的目錄統計資訊\n"
+"（磁碟使用量、表面大小、檔案數與深度修改時間）。\n"
+"\n"
+"全域選項：\n"
+"  -c, --config PATH          組態檔路徑（環境變數：DIRINDEX_CONF）\n"
+"  -d, --db, --database PATH  SQLite 資料庫路徑（環境變數：DIRINDEX_DB）\n"
+"  -v, --verbose              增加詳細輸出程度（可重複）\n"
+"  -q, --quiet                抑制非錯誤輸出\n"
+"  -h, --help                 顯示此說明並結束\n"
+"      --version              輸出版本資訊並結束\n"
+"\n"
+"命令：\n"
+"  update [OPTS] [DIR...]     遞增更新索引（別名：dirindex-update）\n"
+"  locate [OPTS] PATTERN...   使用 SQLite FTS5 三元組搜尋檔案（類似 plocate）\n"
+"  du     [OPTS] [DIR...]     從索引估算檔案空間使用量（類似 GNU du）\n"
+"  ncdu   [OPTS] [DIR]        基於索引的 ncurses 磁碟使用量檢視器（類似 ncdu）\n"
+"  gdu    [OPTS] [DIR]        基於索引的快速磁碟使用量檢視器（類似 gdu）\n"
+"  baobab [OPTS] [DIR]        基於索引的圖形化磁碟使用量分析器（類似 baobab）\n"
+"  info   [OPTS]              顯示資料庫資訊與已索引根目錄\n"
+"  config [OPTS]              顯示生效組態或初始化使用者組態\n"
+"  version                    輸出版本資訊\n"
+"\n"
+"執行 'dirindex COMMAND --help' 查看各命令專屬選項。\n"
+"回報臭蟲請寄至：<dirindex@bodz.net>\n"

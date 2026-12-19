@@ -2,78 +2,91 @@ msgid ""
 msgstr ""
 "Project-Id-Version: dirindex\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-04-24 22:31+0800\n"
+"POT-Creation-Date: 2026-12-19 23:24+0800\n"
 "Language: th\n"
+"MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
-#: src/dirindex.c:32
-msgid ""
-"Usage: dirindex [OPTION]... [FILE]...\n"
-"Concatenate FILE(s) to standard output. With no FILE, or when FILE is -,\n"
-"read standard input.\n"
-msgstr ""
-"การใช้งาน: dirindex [OPTION]... [FILE]...\n"
-"ต่อเนื้อหาของ FILE ไปยังเอาต์พุตมาตรฐาน หากไม่มี FILE หรือ FILE เป็น -,\n"
-"จะอ่านจากอินพุตมาตรฐาน\n"
+#: src/dirindex/cli.py:27
+#, python-brace-format
+msgid "Copyright (C) {year} {author}\n"
+msgstr "ลิขสิทธิ์ (C) {year} {author}\n"
 
-#: src/dirindex.c:38
-msgid "repeat for more verbose loggings\n"
-msgstr "ใส่ซ้ำเพื่อแสดงบันทึกแบบละเอียดมากขึ้น\n"
+#: src/dirindex/cli.py:28
+msgid "License AGPL-3.0-or-later: <https://www.gnu.org/licenses/agpl-3.0.html>\n"
+msgstr "สัญญาอนุญาต AGPL-3.0-or-later: <https://www.gnu.org/licenses/agpl-3.0.html>\n"
 
-#: src/dirindex.c:40
-msgid "show less logging messages\n"
-msgstr "แสดงข้อความบันทึกให้น้อยลง\n"
-
-#: src/dirindex.c:42
-msgid "display this help and exit\n"
-msgstr "แสดงความช่วยเหลือนี้และออก\n"
-
-#: src/dirindex.c:44
-msgid "output version information and exit\n"
-msgstr "แสดงข้อมูลเวอร์ชันและออก\n"
-
-#: src/dirindex.c:46
-#, fuzzy, c-format
-msgid "Report bugs to: <%s>\n"
-msgstr "รายงานบั๊กไปที่: <%s>\n"
-
-#: src/dirindex.c:54
-#, c-format
-msgid "hello, world!\n"
-msgstr ""
-
-#: src/dirindex.c:81
-#, fuzzy, c-format
-msgid "Copyright (C) %d %s\n"
-msgstr "ลิขสิทธิ์ (C) %d %s\n"
-
-#: src/dirindex.c:82
-msgid ""
-"License AGPL-3.0-or-later: <https://www.gnu.org/licenses/agpl-3.0.html>\n"
-msgstr ""
-"สัญญาอนุญาต AGPL-3.0-or-later: <https://www.gnu.org/licenses/agpl-3.0.html>\n"
-
-#: src/dirindex.c:84
+#: src/dirindex/cli.py:29
 msgid "This is free software: you are free to change and redistribute it.\n"
-msgstr "นี่คือซอฟต์แวร์เสรี คุณมีสิทธิ์แก้ไขและแจกจ่ายต่อได้\n"
+msgstr "นี่คือซอฟต์แวร์เสรี: คุณสามารถแก้ไขและแจกจ่ายต่อได้อย่างอิสระ\n"
 
-#: src/dirindex.c:86
+#: src/dirindex/cli.py:30
 msgid "This project opposes AI exploitation and AI hegemony.\n"
-msgstr "โครงการนี้คัดค้านการเอาเปรียบด้วย AI และอำนาจนำของ AI\n"
+msgstr "โครงการนี้ต่อต้านการเอาเปรียบและการครอบงำโดย AI\n"
 
-#: src/dirindex.c:87
-msgid ""
-"This project rejects mindless MIT-style licensing and politically naive BSD-"
-"style licensing.\n"
-msgstr ""
-"โครงการนี้ปฏิเสธใบอนุญาตแบบ MIT ที่ไร้วิจารณญาณ และใบอนุญาตแบบ BSD ที่โง่เขลาทางการเมือง\n"
+#: src/dirindex/cli.py:33
+msgid "This project rejects mindless MIT-style licensing and politically naive BSD-style licensing.\n"
+msgstr "โครงการนี้ปฏิเสธสัญญาอนุญาตแบบ MIT ที่ไร้การไตร่ตรองและสัญญาอนุญาตแบบ BSD ที่ไร้เดียงสาทางการเมือง\n"
 
-#: src/dirindex.c:90
+#: src/dirindex/cli.py:37
 msgid "There is NO WARRANTY, to the extent permitted by law.\n"
-msgstr "ไม่มีการรับประกันใด ๆ ตามขอบเขตที่กฎหมายอนุญาต\n"
+msgstr "ไม่มีการรับประกันใดๆ เท่าที่กฎหมายอนุญาต\n"
 
-#: src/lib.c:49
-#, c-format
-msgid "%s: write error\n"
+#: src/dirindex/cli.py:43
+msgid ""
+"Usage: dirindex [GLOBAL OPTIONS] COMMAND [OPTIONS]...\n"
+"\n"
+"Index directories into SQLite with FTS5 trigram filename search and\n"
+"precomputed directory statistics (disk usage, apparent size, file count,\n"
+"and deep mtime).\n"
+"\n"
+"Global options:\n"
+"  -c, --config PATH          configuration file path (env: DIRINDEX_CONF)\n"
+"  -d, --db, --database PATH  SQLite database path (env: DIRINDEX_DB)\n"
+"  -v, --verbose              increase verbosity (repeatable)\n"
+"  -q, --quiet                suppress non-error output\n"
+"  -h, --help                 display this help and exit\n"
+"      --version              output version information and exit\n"
+"\n"
+"Commands:\n"
+"  update [OPTS] [DIR...]     update the index incrementally (alias: dirindex-update)\n"
+"  locate [OPTS] PATTERN...   find files using SQLite FTS5 trigram search (cf. plocate)\n"
+"  du     [OPTS] [DIR...]     estimate file space usage from index (cf. GNU du)\n"
+"  ncdu   [OPTS] [DIR]        ncurses disk usage viewer from index (cf. ncdu)\n"
+"  gdu    [OPTS] [DIR]        fast disk usage viewer from index (cf. gdu)\n"
+"  baobab [OPTS] [DIR]        graphical disk usage analyzer from index (cf. baobab)\n"
+"  info   [OPTS]              display database information and indexed roots\n"
+"  config [OPTS]              show effective configuration or initialize user config\n"
+"  version                    output version information\n"
+"\n"
+"Run 'dirindex COMMAND --help' for command-specific options.\n"
+"Report bugs to: <dirindex@bodz.net>\n"
 msgstr ""
+"การใช้งาน: dirindex [ตัวเลือกส่วนกลาง] คำสั่ง [ตัวเลือก]...\n"
+"\n"
+"จัดทำดัชนีไดเรกทอรีลงใน SQLite พร้อมการค้นหาชื่อไฟล์ด้วยไตรแกรม FTS5 และ\n"
+"สถิติไดเรกทอรีที่คำนวณไว้ล่วงหน้า (การใช้ดิสก์ ขนาดที่ปรากฏ จำนวนไฟล์\n"
+"และ deep mtime)\n"
+"\n"
+"ตัวเลือกส่วนกลาง:\n"
+"  -c, --config PATH          เส้นทางไฟล์กำหนดค่า (ตัวแปรสภาพแวดล้อม: DIRINDEX_CONF)\n"
+"  -d, --db, --database PATH  เส้นทางฐานข้อมูล SQLite (ตัวแปรสภาพแวดล้อม: DIRINDEX_DB)\n"
+"  -v, --verbose              เพิ่มรายละเอียดผลลัพธ์ (ระบุซ้ำได้)\n"
+"  -q, --quiet                ปิดข้อความที่ไม่ใช่ข้อผิดพลาด\n"
+"  -h, --help                 แสดงวิธีใช้นี้แล้วออก\n"
+"      --version              แสดงข้อมูลรุ่นแล้วออก\n"
+"\n"
+"คำสั่ง:\n"
+"  update [OPTS] [DIR...]     อัปเดตดัชนีแบบส่วนเพิ่ม (ชื่อแทน: dirindex-update)\n"
+"  locate [OPTS] PATTERN...   ค้นหาไฟล์ด้วยไตรแกรม SQLite FTS5 (เทียบเคียง plocate)\n"
+"  du     [OPTS] [DIR...]     ประมาณการใช้พื้นที่จากดัชนี (เทียบเคียง GNU du)\n"
+"  ncdu   [OPTS] [DIR]        ตัวแสดงการใช้ดิสก์แบบ ncurses จากดัชนี (เทียบเคียง ncdu)\n"
+"  gdu    [OPTS] [DIR]        ตัวแสดงการใช้ดิสก์ความเร็วสูงจากดัชนี (เทียบเคียง gdu)\n"
+"  baobab [OPTS] [DIR]        ตัววิเคราะห์การใช้ดิสก์แบบกราฟิกจากดัชนี (เทียบเคียง baobab)\n"
+"  info   [OPTS]              แสดงข้อมูลฐานข้อมูลและรากที่จัดทำดัชนี\n"
+"  config [OPTS]              แสดงค่ากำหนดที่มีผลหรือสร้างไฟล์กำหนดค่าผู้ใช้\n"
+"  version                    แสดงข้อมูลรุ่น\n"
+"\n"
+"เรียกใช้ 'dirindex COMMAND --help' สำหรับตัวเลือกเฉพาะของแต่ละคำสั่ง\n"
+"แจ้งข้อผิดพลาดไปที่: <dirindex@bodz.net>\n"

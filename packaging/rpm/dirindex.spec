@@ -56,6 +56,7 @@ mkdir -p %{buildroot}%{_localstatedir}/lib/dirindex
 %{_datadir}/dirindex/
 %{_datadir}/bash-completion/completions/dirindex
 %{_mandir}/man1/dirindex.1*
+%{_mandir}/*/man1/dirindex.1*
 %{_datadir}/doc/%{name}/
 %{_datadir}/locale/*/LC_MESSAGES/dirindex.mo
 %config(noreplace) %{_sysconfdir}/dirindex.conf

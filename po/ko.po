@@ -2,79 +2,90 @@ msgid ""
 msgstr ""
 "Project-Id-Version: dirindex\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-04-24 22:31+0800\n"
+"POT-Creation-Date: 2026-12-19 23:24+0800\n"
 "Language: ko\n"
+"MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
-#: src/dirindex.c:32
-msgid ""
-"Usage: dirindex [OPTION]... [FILE]...\n"
-"Concatenate FILE(s) to standard output. With no FILE, or when FILE is -,\n"
-"read standard input.\n"
-msgstr ""
-"사용법: dirindex [OPTION]... [FILE]...\n"
-"FILE 내용을 이어서 표준 출력으로 보냅니다. FILE이 없거나 FILE이 - 이면,\n"
-"표준 입력을 읽습니다.\n"
+#: src/dirindex/cli.py:27
+#, python-brace-format
+msgid "Copyright (C) {year} {author}\n"
+msgstr "저작권 (C) {year} {author}\n"
 
-#: src/dirindex.c:38
-msgid "repeat for more verbose loggings\n"
-msgstr "더 자세한 로그를 보려면 반복 지정\n"
+#: src/dirindex/cli.py:28
+msgid "License AGPL-3.0-or-later: <https://www.gnu.org/licenses/agpl-3.0.html>\n"
+msgstr "라이선스 AGPL-3.0-or-later: <https://www.gnu.org/licenses/agpl-3.0.html>\n"
 
-#: src/dirindex.c:40
-msgid "show less logging messages\n"
-msgstr "로그 메시지를 더 적게 표시\n"
-
-#: src/dirindex.c:42
-msgid "display this help and exit\n"
-msgstr "도움말을 표시하고 종료\n"
-
-#: src/dirindex.c:44
-msgid "output version information and exit\n"
-msgstr "버전 정보를 표시하고 종료\n"
-
-#: src/dirindex.c:46
-#, fuzzy, c-format
-msgid "Report bugs to: <%s>\n"
-msgstr "버그 제보: <%s>\n"
-
-#: src/dirindex.c:54
-#, c-format
-msgid "hello, world!\n"
-msgstr ""
-
-#: src/dirindex.c:81
-#, fuzzy, c-format
-msgid "Copyright (C) %d %s\n"
-msgstr "저작권 (C) %d %s\n"
-
-#: src/dirindex.c:82
-msgid ""
-"License AGPL-3.0-or-later: <https://www.gnu.org/licenses/agpl-3.0.html>\n"
-msgstr ""
-"라이선스 AGPL-3.0-or-later: <https://www.gnu.org/licenses/agpl-3.0.html>\n"
-
-#: src/dirindex.c:84
+#: src/dirindex/cli.py:29
 msgid "This is free software: you are free to change and redistribute it.\n"
 msgstr "이것은 자유 소프트웨어이며 자유롭게 수정 및 재배포할 수 있습니다.\n"
 
-#: src/dirindex.c:86
+#: src/dirindex/cli.py:30
 msgid "This project opposes AI exploitation and AI hegemony.\n"
 msgstr "이 프로젝트는 AI 착취와 AI 패권에 반대합니다.\n"
 
-#: src/dirindex.c:87
-msgid ""
-"This project rejects mindless MIT-style licensing and politically naive BSD-"
-"style licensing.\n"
-msgstr ""
-"이 프로젝트는 무비판적 MIT식 라이선스와 정치적으로 어리석은 BSD식 라이선스를 "
-"거부합니다.\n"
+#: src/dirindex/cli.py:33
+msgid "This project rejects mindless MIT-style licensing and politically naive BSD-style licensing.\n"
+msgstr "이 프로젝트는 무비판적 MIT식 라이선스와 정치적으로 어리석은 BSD식 라이선스를 거부합니다.\n"
 
-#: src/dirindex.c:90
+#: src/dirindex/cli.py:37
 msgid "There is NO WARRANTY, to the extent permitted by law.\n"
 msgstr "법이 허용하는 한 어떠한 보증도 없습니다.\n"
 
-#: src/lib.c:49
-#, c-format
-msgid "%s: write error\n"
+#: src/dirindex/cli.py:43
+msgid ""
+"Usage: dirindex [GLOBAL OPTIONS] COMMAND [OPTIONS]...\n"
+"\n"
+"Index directories into SQLite with FTS5 trigram filename search and\n"
+"precomputed directory statistics (disk usage, apparent size, file count,\n"
+"and deep mtime).\n"
+"\n"
+"Global options:\n"
+"  -c, --config PATH          configuration file path (env: DIRINDEX_CONF)\n"
+"  -d, --db, --database PATH  SQLite database path (env: DIRINDEX_DB)\n"
+"  -v, --verbose              increase verbosity (repeatable)\n"
+"  -q, --quiet                suppress non-error output\n"
+"  -h, --help                 display this help and exit\n"
+"      --version              output version information and exit\n"
+"\n"
+"Commands:\n"
+"  update [OPTS] [DIR...]     update the index incrementally (alias: dirindex-update)\n"
+"  locate [OPTS] PATTERN...   find files using SQLite FTS5 trigram search (cf. plocate)\n"
+"  du     [OPTS] [DIR...]     estimate file space usage from index (cf. GNU du)\n"
+"  ncdu   [OPTS] [DIR]        ncurses disk usage viewer from index (cf. ncdu)\n"
+"  gdu    [OPTS] [DIR]        fast disk usage viewer from index (cf. gdu)\n"
+"  baobab [OPTS] [DIR]        graphical disk usage analyzer from index (cf. baobab)\n"
+"  info   [OPTS]              display database information and indexed roots\n"
+"  config [OPTS]              show effective configuration or initialize user config\n"
+"  version                    output version information\n"
+"\n"
+"Run 'dirindex COMMAND --help' for command-specific options.\n"
+"Report bugs to: <dirindex@bodz.net>\n"
 msgstr ""
+"사용법: dirindex [전역 옵션] 명령 [옵션]...\n"
+"\n"
+"FTS5 트라이그램 파일명 검색과 사전 계산된 디렉터리 통계(디스크 사용량,\n"
+"겉보기 크기, 파일 수, deep mtime)를 지원하는 SQLite 데이터베이스로 디렉터리를 인덱싱합니다.\n"
+"\n"
+"전역 옵션:\n"
+"  -c, --config PATH          설정 파일 경로 (환경 변수: DIRINDEX_CONF)\n"
+"  -d, --db, --database PATH  SQLite 데이터베이스 경로 (환경 변수: DIRINDEX_DB)\n"
+"  -v, --verbose              자세한 출력 늘리기 (반복 가능)\n"
+"  -q, --quiet                오류가 아닌 출력 억제\n"
+"  -h, --help                 이 도움말을 표시하고 종료\n"
+"      --version              버전 정보를 출력하고 종료\n"
+"\n"
+"명령:\n"
+"  update [OPTS] [DIR...]     인덱스 증분 갱신 (별칭: dirindex-update)\n"
+"  locate [OPTS] PATTERN...   SQLite FTS5 트라이그램 검색으로 파일 찾기 (plocate 유사)\n"
+"  du     [OPTS] [DIR...]     인덱스에서 디스크 사용량 계산 (GNU du 유사)\n"
+"  ncdu   [OPTS] [DIR]        인덱스 기반 ncurses 디스크 사용량 뷰어 (ncdu 유사)\n"
+"  gdu    [OPTS] [DIR]        인덱스 기반 고속 디스크 사용량 뷰어 (gdu 유사)\n"
+"  baobab [OPTS] [DIR]        인덱스 기반 그래픽 디스크 사용량 분석기 (baobab 유사)\n"
+"  info   [OPTS]              데이터베이스 정보 및 인덱싱된 루트 표시\n"
+"  config [OPTS]              적용된 설정 표시 또는 사용자 설정 초기화\n"
+"  version                    버전 정보 출력\n"
+"\n"
+"명령별 옵션은 'dirindex COMMAND --help'를 실행하십시오.\n"
+"버그 제보: <dirindex@bodz.net>\n"
