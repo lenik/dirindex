@@ -221,7 +221,7 @@ def run_gui(
             for idx, spath in enumerate(shown):
                 label = "/" if spath == "/" else os.path.basename(spath)
                 btn = wx.Button(self.crumb_panel, label=label, style=wx.BU_EXACTFIT)
-                btn.Bind(wx.EVT_BUTTON, lambda _e, p=spath: self._open_path(p))
+                btn.Bind(wx.EVT_BUTTON, lambda _e, p=spath: wx.CallAfter(self._open_path, p))
                 self.crumb_sizer.Add(btn, 0, wx.RIGHT | wx.TOP | wx.BOTTOM, 2)
                 if idx < len(shown) - 1:
                     self.crumb_sizer.Add(
@@ -237,7 +237,7 @@ def run_gui(
             if push_history and entry.id != self.current.id:
                 self.history.append(self.current)
             self.current = entry
-            self.path_ctrl.SetValue(entry.path)
+            self.path_ctrl.ChangeValue(entry.path)
             self.btn_back.Enable(bool(self.history))
             self.btn_up.Enable(entry.parent_id is not None)
             self._rebuild_breadcrumbs()

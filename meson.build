@@ -83,6 +83,7 @@ script_conf = configuration_data()
 script_conf.set('BINDIR', bindir)
 script_conf.set('PKGDATADIR', pkgdatadir)
 script_conf.set('SRCDIR', meson.project_source_root() / 'src')
+script_conf.set('SYSTEM_PYTHON', system_python)
 script_conf.set('VERSION', meson.project_version())
 
 dirindex_exe = configure_file(

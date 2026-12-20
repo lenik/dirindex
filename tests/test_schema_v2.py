@@ -223,6 +223,33 @@ class BlobAndSchemaV2Tests(unittest.TestCase):
             hits = [h.path for h in locate_entries(db, ["sub/hello.txt"])]
             self.assertEqual(hits, ["/demo/sub/hello.txt"])
 
+    def test_readonly_open_on_wal_db_in_nonwritable_dir_and_finalize_for_readers(self) -> None:
+        ro_dir = self.tmp / "ro_dir"
+        ro_dir.mkdir()
+        db_path = str(ro_dir / "wal.db")
+        tree = self.tmp / "wal_tree"
+        tree.mkdir()
+        (tree / "item.txt").write_text("hello", encoding="utf-8")
+
+        with DirIndexDB(db_path, read_only=False) as db:
+            DirectoryIndexer(db).index_path(str(tree))
+            # Leave DB intentionally in WAL mode to test immutable=1 fallback
+            self.assertEqual(db.conn.execute("PRAGMA journal_mode").fetchone()[0].lower(), "wal")
+
+        os.chmod(db_path, 0o444)
+        os.chmod(ro_dir, 0o555)
+        try:
+            with DirIndexDB(db_path, read_only=True) as db:
+                hits = [h.name for h in locate_entries(db, ["item.txt"])]
+                self.assertEqual(hits, ["item.txt"])
+        finally:
+            os.chmod(ro_dir, 0o755)
+            os.chmod(db_path, 0o644)
+
+        with DirIndexDB(db_path, read_only=False) as db:
+            db.finalize_for_readers()
+            self.assertEqual(db.conn.execute("PRAGMA journal_mode").fetchone()[0].lower(), "delete")
+
 
 if __name__ == "__main__":
     unittest.main()

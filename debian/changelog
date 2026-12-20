@@ -1,3 +1,17 @@
+dirindex (0.3.1) unstable; urgency=medium
+
+  * Fix non-root read-only access to WAL-mode databases: fall back to
+    immutable=1 when mode=ro cannot create -shm, and finalize
+    journal_mode=DELETE after update/migration
+  * Use system Python (/usr/bin/python3) shebang in dirindex CLI so
+    system packages like python3-wxgtk4.0 are found regardless of active
+    virtualenv/conda PATH
+  * Fix wxGTK3 GLib-GObject-CRITICAL signal warning in dirindex gui by
+    using ChangeValue() and deferring breadcrumb navigation via
+    wx.CallAfter()
+
+ -- Lenik (谢继雷) <lenik@bodz.net>  Sun, 20 Dec 2026 12:29:11 +0800
+
 dirindex (0.3.0) unstable; urgency=medium
 
   * Compact SQLite schema v2: store per-directory files in delta-varint

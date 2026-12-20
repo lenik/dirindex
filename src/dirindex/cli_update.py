@@ -245,12 +245,11 @@ def cmd_update(
                 if not quiet:
                     print(f"Optimized and vacuumed {db_path}")
 
+            db.finalize_for_readers()
+
             if ns.system_db and cfg.world_readable and os.path.exists(db_path):
                 try:
                     os.chmod(db_path, 0o644)
-                    for suffix in ("-wal", "-shm"):
-                        if os.path.exists(db_path + suffix):
-                            os.chmod(db_path + suffix, 0o644)
                 except OSError:
                     pass
         finally:

@@ -66,8 +66,17 @@ class DirIndexDB:
                 raise FileNotFoundError(f"Database not found: {db_path}")
             uri = f"file:{db_path}?mode=ro"
             self.conn = sqlite3.connect(uri, uri=True, timeout=30.0)
-            self.conn.execute("PRAGMA temp_store = MEMORY")
-            self._check_ro_schema()
+            try:
+                self.conn.execute("PRAGMA temp_store = MEMORY")
+                self._check_ro_schema()
+            except sqlite3.OperationalError:
+                # WAL-mode DBs in non-writable directories (e.g. root-owned /var/lib/dirindex)
+                # cannot create -shm under mode=ro; fall back to immutable=1 read-only mode.
+                self.conn.close()
+                imm_uri = f"file:{db_path}?immutable=1"
+                self.conn = sqlite3.connect(imm_uri, uri=True, timeout=30.0)
+                self.conn.execute("PRAGMA temp_store = MEMORY")
+                self._check_ro_schema()
         else:
             parent = os.path.dirname(os.path.abspath(db_path))
             if parent:
@@ -556,3 +565,13 @@ class DirIndexDB:
         self.conn.execute("INSERT INTO dirs_fts(dirs_fts) VALUES('optimize')")
         self.conn.commit()
         self.conn.execute("VACUUM")
+
+    def finalize_for_readers(self) -> None:
+        """Checkpoint WAL and switch to DELETE journal mode so non-root readers need no -shm."""
+        if self.read_only:
+            return
+        try:
+            self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            self.conn.execute("PRAGMA journal_mode = DELETE")
+        except sqlite3.Error:
+            pass

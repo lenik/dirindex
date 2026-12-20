@@ -271,8 +271,7 @@ def migrate_v1_to_v2(
         dst.execute("VACUUM")
 
     dst.execute("PRAGMA locking_mode = NORMAL")
-    dst.execute("PRAGMA journal_mode = WAL")
-    dst.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    dst.execute("PRAGMA journal_mode = DELETE")
     dst.close()
 
     total_s = time.monotonic() - t0
