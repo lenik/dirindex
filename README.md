@@ -71,6 +71,11 @@ dirindex locate pattern
 dirindex locate -ib '*.py'
 dirindex locate -r 'src/.*\.c$'
 
+# Launch wxWidgets GUI directly (`gui` is the default command; shows a
+# progress dialog first if indexing/updating is needed)
+dirindex .
+dirindex gui /path/to/dir
+
 # Instant disk usage alternatives backed by the database
 dirindex du -sh /path/to/dir
 dirindex du -d 1 -h --time --files /path/to/dir

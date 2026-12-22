@@ -13,7 +13,9 @@ dirindex - index directories into SQLite for trigram filename search and instant
 
 == Synopsis
 
-*dirindex* [_GLOBAL OPTIONS_] _COMMAND_ [_OPTIONS_]...
+*dirindex* [_GLOBAL OPTIONS_] [_COMMAND_] [_OPTIONS_]...
+
+*dirindex* [_GLOBAL OPTIONS_] [_DIR_]  (default command: *gui*)
 
 *dirindex-update* [_OPTIONS_] [_DIR_]...
 
@@ -135,12 +137,15 @@ Run the update again to continue.
   `--si`, and `--chart` `{rings,treemap}`.
 
 *gui* [_OPTIONS_] [_DIR_]::
-  wxWidgets (`wxPython`) graphical disk usage analyzer similar to Baobab,
-  featuring anti-aliased Sunburst Rings and Squarified Treemap charts,
-  clickable path breadcrumbs, instant substring filtering, sortable folder
-  list, context menu actions, and light/dark themes. Supports
-  `-a`/`--apparent-size`, `--si`, `--chart` `{rings,treemap}`, `-l`/`--levels`,
-  and `--dark`.
+  Default command when omitted or when _DIR_ is passed directly (e.g.
+  `dirindex .`). wxWidgets (`wxPython`) graphical disk usage analyzer similar
+  to Baobab, featuring anti-aliased Sunburst Rings and Squarified Treemap
+  charts, clickable path breadcrumbs, instant substring filtering, sortable
+  folder list, context menu actions, and light/dark themes. When an index build,
+  auto-update, or schema migration is needed, a modal GUI progress dialog with
+  live counters and cancellation is shown before opening the main window.
+  Supports `-a`/`--apparent-size`, `--si`, `--chart` `{rings,treemap}`,
+  `-l`/`--levels`, and `--dark`.
 
 *info* [_OPTIONS_]::
   Show database location, file size, SQLite/FTS5 trigram status, entry counts,

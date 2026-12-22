@@ -64,6 +64,7 @@ py_sources = files(
     'src/dirindex/formatters.py',
     'src/dirindex/gui.py',
     'src/dirindex/gui_canvas.py',
+    'src/dirindex/gui_progress.py',
     'src/dirindex/i18n.py',
     'src/dirindex/indexer.py',
     'src/dirindex/indexer_ops.py',

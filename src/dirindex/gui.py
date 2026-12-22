@@ -8,13 +8,37 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-from typing import Callable, List, Optional, Sequence, TextIO
+from typing import Any, Callable, List, Optional, Sequence, TextIO
 
 from . import __version__
 from .db import DirIndexDB, Entry
 from .formatters import format_count, format_mtime_ns, format_size, normalize_path
-from .removable import add_auto_update_args
 from .gui_canvas import create_chart_panel_class
+from .gui_progress import run_gui_prepare_db
+from .removable import add_auto_update_args
+
+
+def _check_wx_and_display(err_stream: TextIO) -> Optional[Any]:
+    """Import wxPython and ensure a graphical display is available."""
+    try:
+        import wx
+    except ImportError:
+        err_stream.write(
+            "dirindex gui: wxPython is not installed. Install python3-wxgtk4.0 "
+            "(or use 'dirindex baobab' / 'dirindex ncdu').\n"
+        )
+        return None
+
+    if sys.platform.startswith("linux") and not (
+        os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
+    ):
+        err_stream.write(
+            "dirindex gui: no graphical display ($DISPLAY/$WAYLAND_DISPLAY not set). "
+            "Use 'dirindex ncdu', 'dirindex gdu', or 'dirindex dust' in a terminal.\n"
+        )
+        return None
+
+    return wx
 
 
 def _resolve_initial_entry(db: DirIndexDB, raw_dir: Optional[str]) -> Optional[Entry]:
@@ -44,25 +68,12 @@ def run_gui(
     max_depth: int = 4,
     dark: bool = False,
     err: Optional[TextIO] = None,
+    app: Optional[Any] = None,
 ) -> int:
     """Launch the wxWidgets graphical disk usage analyzer."""
     err_stream = err or sys.stderr
-    try:
-        import wx
-    except ImportError:
-        err_stream.write(
-            "dirindex gui: wxPython is not installed. Install python3-wxgtk4.0 "
-            "(or use 'dirindex baobab' / 'dirindex ncdu').\n"
-        )
-        return 1
-
-    if sys.platform.startswith("linux") and not (
-        os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
-    ):
-        err_stream.write(
-            "dirindex gui: no graphical display ($DISPLAY/$WAYLAND_DISPLAY not set). "
-            "Use 'dirindex ncdu', 'dirindex gdu', or 'dirindex dust' in a terminal.\n"
-        )
+    wx = _check_wx_and_display(err_stream)
+    if wx is None:
         return 1
 
     start_entry = _resolve_initial_entry(db, raw_dir)
@@ -385,10 +396,10 @@ def run_gui(
                 1,
             )
 
-    app = wx.App(False)
+    wx_app = app if app is not None else wx.App(False)
     frame = DirIndexGuiFrame()
     frame.Show()
-    app.MainLoop()
+    wx_app.MainLoop()
     return 0
 
 
@@ -401,7 +412,8 @@ def cmd_gui(
     global_verbose: int = 0,
     global_progress: bool = False,
     global_quiet: bool = False,
-    open_ro_db: Callable,
+    open_ro_db: Optional[Callable] = None,
+    plan_ro_db: Optional[Callable] = None,
 ) -> int:
     p = argparse.ArgumentParser(
         prog="dirindex gui",
@@ -417,19 +429,46 @@ def cmd_gui(
     p.add_argument("--dark", action="store_true", help="Use dark chart theme")
     ns = p.parse_args(list(args))
 
-    eff_auto = ns.auto_update if ns.auto_update is not None else global_auto
-    db = open_ro_db(
-        ns.db or global_db,
-        "dirindex gui",
-        config_path=global_conf,
-        target_paths=[ns.dir] if ns.dir else None,
-        auto_update=eff_auto,
-        verbose=global_verbose,
-        progress=global_progress,
-        quiet=global_quiet,
-    )
-    if db is None:
+    wx = _check_wx_and_display(sys.stderr)
+    if wx is None:
         return 1
+
+    eff_auto = ns.auto_update if ns.auto_update is not None else global_auto
+    wx_app: Optional[Any] = None
+    if plan_ro_db is not None:
+        plan = plan_ro_db(
+            ns.db or global_db,
+            config_path=global_conf,
+            target_paths=[ns.dir] if ns.dir else None,
+            auto_update=eff_auto,
+        )
+        wx_app = wx.App(False)
+        db, prep_rc = run_gui_prepare_db(
+            wx,
+            plan,
+            config_path=global_conf,
+            prog="dirindex gui",
+            verbose=global_verbose,
+            quiet=global_quiet,
+            err=sys.stderr,
+        )
+        if db is None:
+            return prep_rc
+    else:
+        assert open_ro_db is not None
+        db = open_ro_db(
+            ns.db or global_db,
+            "dirindex gui",
+            config_path=global_conf,
+            target_paths=[ns.dir] if ns.dir else None,
+            auto_update=eff_auto,
+            verbose=global_verbose,
+            progress=global_progress,
+            quiet=global_quiet,
+        )
+        if db is None:
+            return 1
+
     try:
         return run_gui(
             db,
@@ -439,6 +478,7 @@ def cmd_gui(
             chart_mode=ns.chart,
             max_depth=ns.levels,
             dark=ns.dark,
+            app=wx_app,
         )
     finally:
         db.close()

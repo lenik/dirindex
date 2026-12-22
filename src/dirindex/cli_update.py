@@ -27,7 +27,11 @@ from .removable import (
 
 @contextlib.contextmanager
 def update_lock(db_path: str) -> Iterator[None]:
-    """Acquire an advisory flock on `<db_path>.lock` to prevent concurrent updates."""
+    """Acquire an advisory flock on `<db_path>.lock` to prevent concurrent updates.
+
+    Removes `<db_path>.lock` cleanly on release while still holding the exclusive lock
+    so no stale `.lock` files are left behind (e.g. on removable drives).
+    """
     lock_path = db_path + ".lock"
     parent = os.path.dirname(os.path.abspath(lock_path))
     if parent:
@@ -38,16 +42,49 @@ def update_lock(db_path: str) -> Iterator[None]:
         yield
         return
 
-    fh = open(lock_path, "a+", encoding="utf-8")
-    try:
+    fh = None
+    for _ in range(3):
+        cand = open(lock_path, "a+", encoding="utf-8")
         try:
-            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(cand.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
+            cand.close()
             raise BlockingIOError(
                 f"another dirindex update is already running (lock held: {lock_path})"
             )
+        except OSError:
+            cand.close()
+            raise
+        try:
+            st_fd = os.fstat(cand.fileno())
+            st_path = os.stat(lock_path)
+            if st_fd.st_ino == st_path.st_ino and st_fd.st_dev == st_path.st_dev:
+                fh = cand
+                break
+        except OSError:
+            pass
+        try:
+            fcntl.flock(cand.fileno(), fcntl.LOCK_UN)
+        except OSError:
+            pass
+        cand.close()
+
+    if fh is None:
+        raise BlockingIOError(
+            f"another dirindex update is already running (lock contention: {lock_path})"
+        )
+
+    try:
         yield
     finally:
+        # Unlink while still holding LOCK_EX so we never remove another holder's lock file.
+        try:
+            st_fd = os.fstat(fh.fileno())
+            st_path = os.stat(lock_path)
+            if st_fd.st_ino == st_path.st_ino and st_fd.st_dev == st_path.st_dev:
+                os.unlink(lock_path)
+        except OSError:
+            pass
         try:
             fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
         except OSError:
@@ -95,6 +132,7 @@ def auto_update_db(
     verbose: int = 0,
     progress: bool = False,
     quiet: bool = False,
+    progress_reporter: Optional[object] = None,
 ) -> bool:
     """Incrementally update `db_path` before a query (auto-update on access).
 
@@ -156,14 +194,21 @@ def auto_update_db(
                     seen.add(norm)
                     update_targets.append(norm)
 
+            existing_roots = db.get_roots()
+            existing_root_paths = {r.path for r in existing_roots}
             if not update_targets:
-                existing_roots = db.get_roots()
                 if existing_roots:
                     update_targets = [r.path for r in existing_roots if os.path.isdir(r.path)]
                 else:
                     cwd = normalize_path(os.getcwd())
                     if os.path.isdir(cwd):
                         update_targets = [cwd]
+
+            owned_reporter: Optional[ProgressReporter] = None
+            eff_reporter: Optional[object] = progress_reporter
+            if eff_reporter is None and not quiet and (progress or verbose > 0):
+                owned_reporter = ProgressReporter(sys.stderr, label=prog)
+                eff_reporter = owned_reporter
 
             indexer = DirectoryIndexer(
                 db,
@@ -180,20 +225,35 @@ def auto_update_db(
                 jobs=cfg.jobs,
                 verbose=verbose,
                 quiet=quiet,
+                progress=eff_reporter,
             )
 
             for target in update_targets:
+                verb = "updating index for" if target in existing_root_paths else "indexing"
+                if eff_reporter is not None:
+                    if hasattr(eff_reporter, "phase"):
+                        eff_reporter.phase(f"{verb} {target}...")
+                elif not quiet:
+                    print(f"{prog}: {verb} {target}...", file=sys.stderr, flush=True)
                 try:
                     st = indexer.index_path(target)
-                    if verbose > 0 and not quiet:
-                        print(
-                            f"{prog}: auto-updated {st.root_path} in {st.duration_ms} ms "
-                            f"(+{st.added} ~{st.updated} -{st.deleted})",
-                            file=sys.stderr,
-                        )
                 except OSError as exc:
+                    if owned_reporter is not None:
+                        owned_reporter.finish()
                     if not quiet:
                         print(f"{prog}: warning: auto-update {target}: {exc}", file=sys.stderr)
+                    continue
+                finally:
+                    if owned_reporter is not None:
+                        owned_reporter.finish()
+
+                if verbose > 0 and not quiet:
+                    print(
+                        f"{prog}: auto-updated {st.root_path} in {st.duration_ms} ms "
+                        f"(+{st.added} ~{st.updated} -{st.deleted})",
+                        file=sys.stderr,
+                        flush=True,
+                    )
 
             db.finalize_for_readers()
         finally:

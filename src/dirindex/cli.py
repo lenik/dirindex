@@ -20,6 +20,7 @@ from .config import load_config, run_config_cmd
 from .db import DirIndexDB, LegacySchemaError, UnsupportedSchemaError, resolve_db_path
 from .du import run_du
 from .formatters import parse_size_spec
+from .gui_progress import RoDbPlan
 from .i18n import _, init_i18n
 from .info import run_info
 from .locate import run_locate
@@ -52,7 +53,8 @@ def print_version(out: TextIO) -> None:
 def print_main_help(out: TextIO) -> None:
     out.write(
         _(
-            "Usage: dirindex [GLOBAL OPTIONS] COMMAND [OPTIONS]...\n"
+            "Usage: dirindex [GLOBAL OPTIONS] [COMMAND] [OPTIONS]...\n"
+            "       dirindex [GLOBAL OPTIONS] [DIR]         (default command: gui)\n"
             "\n"
             "Index directories into SQLite with FTS5 trigram filename search and\n"
             "precomputed directory statistics (disk usage, apparent size, file count,\n"
@@ -79,7 +81,7 @@ def print_main_help(out: TextIO) -> None:
             "  ncdu   [OPTS] [DIR]        ncurses disk usage viewer from index (cf. ncdu)\n"
             "  gdu    [OPTS] [DIR]        fast disk usage viewer from index (cf. gdu)\n"
             "  baobab [OPTS] [DIR]        graphical disk usage analyzer (Tk, cf. baobab)\n"
-            "  gui    [OPTS] [DIR]        graphical disk usage analyzer (wxWidgets)\n"
+            "  gui    [OPTS] [DIR]        graphical disk usage analyzer (wxWidgets, default)\n"
             "  info   [OPTS]              display database information and indexed roots\n"
             "  config [OPTS]              show effective configuration or initialize user config\n"
             "  version                    output version information\n"
@@ -194,17 +196,14 @@ def _cmd_update(
     )
 
 
-def _open_ro_db(
+def plan_ro_db_access(
     explicit_db: Optional[str],
-    prog: str,
     *,
     config_path: Optional[str] = None,
     target_paths: Optional[Sequence[str]] = None,
     auto_update: Optional[bool] = None,
-    verbose: int = 0,
-    progress: bool = False,
-    quiet: bool = False,
-) -> Optional[DirIndexDB]:
+) -> RoDbPlan:
+    """Resolve database path and whether auto-update should run before opening RO."""
     rem_mounts = detect_removable_mounts()
     rem_mount: Optional[str] = None
     if rem_mounts:
@@ -230,22 +229,58 @@ def _open_ro_db(
         db_path = resolve_db_path(explicit_db, for_write=False, config_path=config_path)
 
     should_auto = resolve_auto_update(auto_update, is_removable=is_removable)
-    if should_auto:
-        if use_local_rem_db and rem_mount is not None:
-            update_targets: Sequence[str] = [rem_mount]
-        elif target_paths:
-            update_targets = list(target_paths)
-        else:
-            update_targets = []
-        ok = auto_update_db(
-            db_path,
-            update_targets,
-            config_path=config_path,
-            prog=prog,
-            verbose=verbose,
-            progress=progress,
-            quiet=quiet,
-        )
+    if use_local_rem_db and rem_mount is not None:
+        update_targets: list[str] = [rem_mount]
+    elif target_paths:
+        update_targets = list(target_paths)
+    else:
+        update_targets = []
+
+    return RoDbPlan(
+        db_path=db_path,
+        is_removable=is_removable,
+        should_auto_update=should_auto,
+        update_targets=update_targets,
+    )
+
+
+def _open_ro_db(
+    explicit_db: Optional[str],
+    prog: str,
+    *,
+    config_path: Optional[str] = None,
+    target_paths: Optional[Sequence[str]] = None,
+    auto_update: Optional[bool] = None,
+    verbose: int = 0,
+    progress: bool = False,
+    quiet: bool = False,
+) -> Optional[DirIndexDB]:
+    plan = plan_ro_db_access(
+        explicit_db,
+        config_path=config_path,
+        target_paths=target_paths,
+        auto_update=auto_update,
+    )
+    db_path = plan.db_path
+
+    if plan.should_auto_update:
+        try:
+            ok = auto_update_db(
+                db_path,
+                plan.update_targets,
+                config_path=config_path,
+                prog=prog,
+                verbose=verbose,
+                progress=progress,
+                quiet=quiet,
+            )
+        except KeyboardInterrupt:
+            if not quiet:
+                print(
+                    f"\n{prog}: interrupted while updating {db_path}; partial changes were rolled back.",
+                    file=sys.stderr,
+                )
+            return None
         if not ok:
             return None
 
@@ -781,9 +816,24 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print_version(sys.stdout)
         return 0
 
-    if show_help or cmd is None:
+    if show_help:
         print_main_help(sys.stdout)
-        return 0 if (show_help or cmd is None) else 1
+        return 0
+
+    if cmd is None:
+        from .gui import cmd_gui
+
+        return cmd_gui(
+            [],
+            global_db=db_path,
+            global_conf=conf_path,
+            global_auto=auto_update,
+            global_verbose=verbose,
+            global_progress=progress,
+            global_quiet=quiet,
+            open_ro_db=_open_ro_db,
+            plan_ro_db=plan_ro_db_access,
+        )
 
     if cmd == "version":
         print_version(sys.stdout)
@@ -890,6 +940,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             global_progress=progress,
             global_quiet=quiet,
             open_ro_db=_open_ro_db,
+            plan_ro_db=plan_ro_db_access,
         )
     if cmd == "info":
         return _cmd_info(
@@ -900,6 +951,27 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             global_verbose=verbose,
             global_progress=progress,
             global_quiet=quiet,
+        )
+
+    # Default command is `gui` when a path argument (e.g. `.`, `/path`, existing dir) is given.
+    if (
+        cmd in (".", "..")
+        or os.sep in cmd
+        or cmd.startswith("~")
+        or os.path.exists(os.path.expanduser(cmd))
+    ):
+        from .gui import cmd_gui
+
+        return cmd_gui(
+            [cmd, *rest],
+            global_db=db_path,
+            global_conf=conf_path,
+            global_auto=auto_update,
+            global_verbose=verbose,
+            global_progress=progress,
+            global_quiet=quiet,
+            open_ro_db=_open_ro_db,
+            plan_ro_db=plan_ro_db_access,
         )
 
     print(f"dirindex: unknown command: {cmd}", file=sys.stderr)

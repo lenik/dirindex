@@ -54,6 +54,10 @@ dirindex locate pattern
 dirindex locate -ib '*.py'
 dirindex locate -r 'src/.*\.c$'
 
+# 直接启动 wxWidgets 图形界面（`gui` 为默认命令；如需建库或增量更新会先弹出进度对话框）
+dirindex .
+dirindex gui /path/to/dir
+
 # 基于索引瞬时查看磁盘空间占用
 dirindex du -sh /path/to/dir
 dirindex du -d 1 -h --time --files /path/to/dir
