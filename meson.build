@@ -70,6 +70,7 @@ py_sources = files(
     'src/dirindex/locate.py',
     'src/dirindex/migrate.py',
     'src/dirindex/progress.py',
+    'src/dirindex/removable.py',
     'src/dirindex/tui.py',
     'src/dirindex/tui_curses.py',
 )

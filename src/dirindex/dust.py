@@ -23,6 +23,7 @@ from .formatters import (
     normalize_path,
     parse_size_spec,
 )
+from .removable import add_auto_update_args
 
 
 _UNIT_DIVISORS: Dict[str, Tuple[int, str]] = {
@@ -515,6 +516,9 @@ def cmd_dust(
     *,
     global_db: Optional[str],
     global_conf: Optional[str] = None,
+    global_auto: Optional[bool] = None,
+    global_verbose: int = 0,
+    global_quiet: bool = False,
     open_ro_db,
 ) -> int:
     p = argparse.ArgumentParser(
@@ -523,6 +527,7 @@ def cmd_dust(
     )
     p.add_argument("paths", nargs="*", metavar="PATH", help="Directories or files to inspect")
     p.add_argument("--db", "--database", dest="db", help="SQLite database path")
+    add_auto_update_args(p)
     p.add_argument("-d", "--depth", type=int, default=None, help="Depth to show")
     p.add_argument("-n", "--number-of-lines", type=int, default=None, help="Display the N largest entries")
     p.add_argument("-p", "--full-paths", action="store_true", help="Do not shorten subdirectory paths")
@@ -557,7 +562,16 @@ def cmd_dust(
             print(f"dirindex dust: invalid --min-size: {exc}", file=sys.stderr)
             return 2
 
-    db = open_ro_db(ns.db or global_db, "dirindex dust", config_path=global_conf)
+    eff_auto = ns.auto_update if ns.auto_update is not None else global_auto
+    db = open_ro_db(
+        ns.db or global_db,
+        "dirindex dust",
+        config_path=global_conf,
+        target_paths=ns.paths or None,
+        auto_update=eff_auto,
+        verbose=global_verbose,
+        quiet=global_quiet,
+    )
     if db is None:
         return 1
     try:

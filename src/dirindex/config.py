@@ -112,6 +112,7 @@ class DirIndexConfig:
     prunefs: List[str] = field(default_factory=lambda: list(DEFAULT_PRUNEFS))
     one_file_system: bool = False
     exclude_caches: bool = False
+    exclude_removable: bool = True
     world_readable: bool = True
 
     @property
@@ -220,6 +221,7 @@ def load_config(
         prunefs=prunefs,
         one_file_system=_parse_bool(raw.get("ONE_FILE_SYSTEM", "no"), False),
         exclude_caches=_parse_bool(raw.get("EXCLUDE_CACHES", "no"), False),
+        exclude_removable=_parse_bool(raw.get("EXCLUDE_REMOVABLE", "yes"), True),
         world_readable=_parse_bool(raw.get("WORLD_READABLE", "yes"), True),
     )
 
@@ -349,6 +351,9 @@ def render_user_config_template(datadir: Optional[str] = None, roots: Optional[S
         "\n"
         "# Skip directories containing CACHEDIR.TAG (yes/no)\n"
         'EXCLUDE_CACHES="no"\n'
+        "\n"
+        "# Exclude removable disks (USB drives, SD cards, etc.) by default (yes/no)\n"
+        'EXCLUDE_REMOVABLE="yes"\n'
     )
 
 
@@ -390,6 +395,7 @@ def run_config_cmd(
             "prunefs": cfg.prunefs,
             "one_file_system": cfg.one_file_system,
             "exclude_caches": cfg.exclude_caches,
+            "exclude_removable": cfg.exclude_removable,
             "world_readable": cfg.world_readable,
         }
         stream.write(json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
@@ -403,6 +409,7 @@ def run_config_cmd(
     stream.write(f"PRUNE_BIND_MOUNTS:  {'yes' if cfg.prune_bind_mounts else 'no'}\n")
     stream.write(f"ONE_FILE_SYSTEM:    {'yes' if cfg.one_file_system else 'no'}\n")
     stream.write(f"EXCLUDE_CACHES:     {'yes' if cfg.exclude_caches else 'no'}\n")
+    stream.write(f"EXCLUDE_REMOVABLE:  {'yes' if cfg.exclude_removable else 'no'}\n")
     stream.write(f"PRUNENAMES:         {' '.join(cfg.prunenames) or '(none)'}\n")
     stream.write(f"PRUNEPATHS:         {' '.join(cfg.prunepaths) or '(none)'}\n")
     stream.write(f"PRUNEFS:            {len(cfg.prunefs)} types\n")

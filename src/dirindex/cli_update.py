@@ -18,6 +18,11 @@ from .db import DirIndexDB, resolve_db_path
 from .formatters import format_count, format_size, normalize_path
 from .indexer import DirectoryIndexer
 from .progress import ProgressReporter
+from .removable import (
+    detect_removable_mounts,
+    find_removable_mount,
+    removable_db_path,
+)
 
 
 @contextlib.contextmanager
@@ -66,6 +71,7 @@ def make_update_parser(prog: str) -> argparse.ArgumentParser:
     p.add_argument("--no-default-prunes", action="store_true", help="Do not apply PRUNEPATHS / default virtual filesystem prunes")
     p.add_argument("--no-prunefs", action="store_true", help="Do not apply PRUNEFS filesystem type prunes")
     p.add_argument("--no-prune-bind-mounts", action="store_true", help="Do not prune duplicate bind mounts")
+    p.add_argument("--no-exclude-removable", action="store_true", help="Do not exclude removable disks during indexing")
     p.add_argument("-m", "--fast", "--mtime-skip", dest="fast", action="store_true", help="Skip scandir() on directories whose mtime/ctime is unchanged (default)")
     p.add_argument("--check-files", action="store_true", help="Also stat regular files inside directories whose mtime is unchanged")
     p.add_argument("-f", "--full", action="store_true", help="Force full rescan ignoring cached mtime")
@@ -79,54 +85,125 @@ def make_update_parser(prog: str) -> argparse.ArgumentParser:
     return p
 
 
-def cmd_update(
-    args: Sequence[str],
+def auto_update_db(
+    db_path: str,
+    targets: Sequence[str],
     *,
-    global_db: Optional[str],
-    global_conf: Optional[str] = None,
-    global_verbose: int,
-    global_quiet: bool,
-    print_version_fn: Callable[[TextIO], None],
-    prog: str = "dirindex update",
-    allow_setuid_delegate: bool = False,
+    config_path: Optional[str] = None,
+    prog: str = "dirindex",
+    verbose: int = 0,
+    quiet: bool = False,
+) -> bool:
+    """Incrementally update `db_path` before a query (auto-update on access).
+
+    Returns True if the caller may proceed to open `db_path` read-only
+    (including when update was skipped due to a read-only filesystem or lock
+    contention on an already-existing DB), or False if the DB does not exist
+    and could not be created.
+    """
+    cfg = load_config(config_path, system_only=False)
+
+    try:
+        lock_ctx = update_lock(db_path)
+        lock_ctx.__enter__()
+    except (BlockingIOError, OSError) as exc:
+        if os.path.exists(db_path):
+            if not quiet:
+                print(
+                    f"{prog}: warning: cannot auto-update {db_path}: {exc}; using existing index",
+                    file=sys.stderr,
+                )
+            return True
+        print(f"{prog}: cannot acquire lock for {db_path}: {exc}", file=sys.stderr)
+        return False
+
+    try:
+        try:
+            db = DirIndexDB(db_path, read_only=False)
+        except OSError as exc:
+            if os.path.exists(db_path):
+                if not quiet:
+                    print(
+                        f"{prog}: warning: cannot auto-update {db_path}: {exc}; using existing index",
+                        file=sys.stderr,
+                    )
+                return True
+            print(f"{prog}: cannot open database {db_path}: {exc}", file=sys.stderr)
+            return False
+
+        try:
+            seen: set[str] = set()
+            update_targets: list[str] = []
+            for t in targets:
+                norm = normalize_path(t)
+                if not os.path.isdir(norm):
+                    if os.path.exists(norm):
+                        norm = os.path.dirname(norm)
+                    else:
+                        continue
+                if norm not in seen and os.path.isdir(norm):
+                    seen.add(norm)
+                    update_targets.append(norm)
+
+            if not update_targets:
+                existing_roots = db.get_roots()
+                if existing_roots:
+                    update_targets = [r.path for r in existing_roots if os.path.isdir(r.path)]
+                else:
+                    cwd = normalize_path(os.getcwd())
+                    if os.path.isdir(cwd):
+                        update_targets = [cwd]
+
+            indexer = DirectoryIndexer(
+                db,
+                one_file_system=cfg.one_file_system,
+                exclude_patterns=list(cfg.prunenames),
+                prune_paths=list(cfg.prunepaths),
+                prune_fs=list(cfg.prunefs),
+                prune_bind_mounts=cfg.prune_bind_mounts,
+                exclude_caches=cfg.exclude_caches,
+                exclude_removable=cfg.exclude_removable,
+                default_prunes=True,
+                fast_mtime_skip=True,
+                full_rescan=False,
+                verbose=verbose,
+                quiet=quiet,
+            )
+
+            for target in update_targets:
+                try:
+                    st = indexer.index_path(target)
+                    if verbose > 0 and not quiet:
+                        print(
+                            f"{prog}: auto-updated {st.root_path} in {st.duration_ms} ms "
+                            f"(+{st.added} ~{st.updated} -{st.deleted})",
+                            file=sys.stderr,
+                        )
+                except OSError as exc:
+                    if not quiet:
+                        print(f"{prog}: warning: auto-update {target}: {exc}", file=sys.stderr)
+
+            db.finalize_for_readers()
+        finally:
+            db.close()
+    finally:
+        lock_ctx.__exit__(None, None, None)
+
+    return True
+
+
+def _run_update_for_db(
+    db_path: str,
+    targets: list[str],
+    remove_roots: list[str],
+    *,
+    ns: argparse.Namespace,
+    cfg,
+    verbose: int,
+    quiet: bool,
+    prog: str,
+    is_removable_db: bool = False,
 ) -> int:
-    parser = make_update_parser(prog)
-    ns = parser.parse_args(list(args))
-
-    if ns.version:
-        print_version_fn(sys.stdout)
-        return 0
-
-    explicit_db = ns.db or global_db
-    explicit_conf = ns.config or global_conf
-    verbose = global_verbose + ns.verbose
-    quiet = global_quiet or ns.quiet
-
-    if (
-        allow_setuid_delegate
-        and not explicit_db
-        and not explicit_conf
-        and not os.environ.get("DIRINDEX_DB")
-        and not os.environ.get("DIRINDEX_CONF")
-    ):
-        helper = shutil.which("dirindex-update")
-        if helper:
-            try:
-                st = os.stat(helper)
-                if (st.st_mode & stat.S_ISUID) and st.st_uid == 0 and os.geteuid() != 0:
-                    os.execv(helper, [helper, *args])
-            except OSError:
-                pass
-
-    cfg = load_config(explicit_conf, system_only=bool(ns.system_db))
-    db_path = resolve_db_path(
-        explicit_db,
-        for_write=True,
-        system_only=bool(ns.system_db),
-        config_path=explicit_conf,
-        datadir=cfg.datadir,
-    )
-
     try:
         lock_ctx = update_lock(db_path)
         lock_ctx.__enter__()
@@ -145,7 +222,7 @@ def cmd_update(
             return 1
 
         try:
-            for rem in ns.remove_root:
+            for rem in remove_roots:
                 norm = normalize_path(rem)
                 r = db.get_root_by_path(norm)
                 if r is None:
@@ -156,17 +233,18 @@ def cmd_update(
                 if not quiet:
                     print(f"Removed root {norm} ({format_count(n_del)} entries deleted)")
 
-            targets = list(ns.database_root) + list(ns.dirs)
-
-            if not targets and not ns.remove_root:
+            eff_targets = list(targets)
+            if not eff_targets and not remove_roots:
                 existing_roots = db.get_roots()
                 if existing_roots:
-                    targets = [r.path for r in existing_roots]
+                    eff_targets = [r.path for r in existing_roots]
+                elif is_removable_db:
+                    eff_targets = [os.path.dirname(os.path.abspath(db_path))]
                 elif cfg.roots and (
                     cfg.config_path is not None
                     or (hasattr(os, "geteuid") and os.geteuid() == 0)
                 ):
-                    targets = list(cfg.roots)
+                    eff_targets = list(cfg.roots)
                 else:
                     print(
                         f"{prog}: database has no indexed roots yet; specify directory path(s), e.g.:\n"
@@ -178,6 +256,7 @@ def cmd_update(
             conf_prunes = [] if ns.no_default_prunes else list(cfg.prunepaths)
             conf_prunefs = [] if ns.no_prunefs else list(cfg.prunefs)
             conf_bind = False if ns.no_prune_bind_mounts else cfg.prune_bind_mounts
+            conf_removable = False if ns.no_exclude_removable else cfg.exclude_removable
 
             reporter = None
             if ns.progress and not quiet:
@@ -191,6 +270,7 @@ def cmd_update(
                 prune_fs=conf_prunefs,
                 prune_bind_mounts=conf_bind,
                 exclude_caches=ns.exclude_caches or cfg.exclude_caches,
+                exclude_removable=conf_removable,
                 default_prunes=not ns.no_default_prunes,
                 fast_mtime_skip=not ns.check_files,
                 full_rescan=ns.full,
@@ -201,7 +281,7 @@ def cmd_update(
 
             current = ""
             try:
-                for target in targets:
+                for target in eff_targets:
                     current = target
                     try:
                         st = indexer.index_path(target)
@@ -258,3 +338,141 @@ def cmd_update(
         lock_ctx.__exit__(None, None, None)
 
     return 0
+
+
+def cmd_update(
+    args: Sequence[str],
+    *,
+    global_db: Optional[str],
+    global_conf: Optional[str] = None,
+    global_verbose: int,
+    global_quiet: bool,
+    print_version_fn: Callable[[TextIO], None],
+    prog: str = "dirindex update",
+    allow_setuid_delegate: bool = False,
+) -> int:
+    parser = make_update_parser(prog)
+    ns = parser.parse_args(list(args))
+
+    if ns.version:
+        print_version_fn(sys.stdout)
+        return 0
+
+    explicit_db = ns.db or global_db
+    explicit_conf = ns.config or global_conf
+    verbose = global_verbose + ns.verbose
+    quiet = global_quiet or ns.quiet
+
+    raw_targets = list(ns.database_root) + list(ns.dirs)
+    use_removable_routing = (
+        not explicit_db
+        and not os.environ.get("DIRINDEX_DB")
+        and not ns.system_db
+    )
+    rem_mounts = detect_removable_mounts() if use_removable_routing else set()
+    has_removable_target = False
+    if rem_mounts:
+        if raw_targets:
+            has_removable_target = any(
+                find_removable_mount(t, removable_mounts=rem_mounts) is not None
+                for t in raw_targets
+            )
+        elif not ns.remove_root:
+            has_removable_target = (
+                find_removable_mount(os.getcwd(), removable_mounts=rem_mounts) is not None
+            )
+
+    if (
+        allow_setuid_delegate
+        and not explicit_db
+        and not explicit_conf
+        and not os.environ.get("DIRINDEX_DB")
+        and not os.environ.get("DIRINDEX_CONF")
+        and not has_removable_target
+    ):
+        helper = shutil.which("dirindex-update")
+        if helper:
+            try:
+                st = os.stat(helper)
+                if (st.st_mode & stat.S_ISUID) and st.st_uid == 0 and os.geteuid() != 0:
+                    os.execv(helper, [helper, *args])
+            except OSError:
+                pass
+
+    cfg = load_config(explicit_conf, system_only=bool(ns.system_db))
+    default_db_path = resolve_db_path(
+        explicit_db,
+        for_write=True,
+        system_only=bool(ns.system_db),
+        config_path=explicit_conf,
+        datadir=cfg.datadir,
+    )
+
+    if not use_removable_routing or not rem_mounts:
+        return _run_update_for_db(
+            default_db_path,
+            raw_targets,
+            list(ns.remove_root),
+            ns=ns,
+            cfg=cfg,
+            verbose=verbose,
+            quiet=quiet,
+            prog=prog,
+        )
+
+    if not raw_targets and not ns.remove_root:
+        cwd_rem = find_removable_mount(os.getcwd(), removable_mounts=rem_mounts)
+        if cwd_rem is not None:
+            return _run_update_for_db(
+                removable_db_path(cwd_rem),
+                [],
+                [],
+                ns=ns,
+                cfg=cfg,
+                verbose=verbose,
+                quiet=quiet,
+                prog=prog,
+                is_removable_db=True,
+            )
+        return _run_update_for_db(
+            default_db_path,
+            [],
+            [],
+            ns=ns,
+            cfg=cfg,
+            verbose=verbose,
+            quiet=quiet,
+            prog=prog,
+        )
+
+    # Group targets and remove_roots by their resolved DB path (local .dirindex for removable disks)
+    groups: dict[str, tuple[list[str], list[str], bool]] = {}
+    for rem in ns.remove_root:
+        rm = find_removable_mount(rem, removable_mounts=rem_mounts)
+        dbp = removable_db_path(rm) if rm is not None else default_db_path
+        t_list, r_list, _ = groups.setdefault(dbp, ([], [], rm is not None))
+        r_list.append(rem)
+    for t in raw_targets:
+        rm = find_removable_mount(t, removable_mounts=rem_mounts)
+        dbp = removable_db_path(rm) if rm is not None else default_db_path
+        t_list, r_list, _ = groups.setdefault(dbp, ([], [], rm is not None))
+        t_list.append(t)
+
+    rc = 0
+    for dbp, (t_list, r_list, is_rem) in groups.items():
+        sub_rc = _run_update_for_db(
+            dbp,
+            t_list,
+            r_list,
+            ns=ns,
+            cfg=cfg,
+            verbose=verbose,
+            quiet=quiet,
+            prog=prog,
+            is_removable_db=is_rem,
+        )
+        if sub_rc != 0:
+            rc = sub_rc
+            if sub_rc == 130:
+                return 130
+    return rc

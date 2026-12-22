@@ -18,6 +18,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, TextIO, Tuple
 from .baobab_layout import compute_rings_layout
 from .db import DirIndexDB, Entry, FTYPE_SYMLINK
 from .formatters import format_count, format_size, normalize_path, parse_size_spec
+from .removable import add_auto_update_args
 from .tui import TuiOptions, run_tui
 
 
@@ -416,6 +417,7 @@ def cmd_duc(
     *,
     global_db: Optional[str],
     global_conf: Optional[str] = None,
+    global_auto: Optional[bool] = None,
     global_verbose: int = 0,
     global_quiet: bool = False,
     open_ro_db: Callable,
@@ -437,6 +439,7 @@ def cmd_duc(
             [rest[0], "--help"],
             global_db=global_db,
             global_conf=global_conf,
+            global_auto=global_auto,
             global_verbose=global_verbose,
             global_quiet=global_quiet,
             open_ro_db=open_ro_db,
@@ -482,8 +485,17 @@ def cmd_duc(
         p.add_argument("-b", "--bytes", action="store_true")
         p.add_argument("--si", action="store_true")
         p.add_argument("-d", "--database", dest="db")
+        add_auto_update_args(p)
         ns = p.parse_args(rest)
-        db = open_ro_db(ns.db or global_db, "dirindex duc info", config_path=global_conf)
+        eff_auto = ns.auto_update if ns.auto_update is not None else global_auto
+        db = open_ro_db(
+            ns.db or global_db,
+            "dirindex duc info",
+            config_path=global_conf,
+            auto_update=eff_auto,
+            verbose=global_verbose,
+            quiet=global_quiet,
+        )
         if db is None:
             return 1
         try:
@@ -502,6 +514,7 @@ def cmd_duc(
         p.add_argument("-c", "--color", action="store_true")
         p.add_argument("--count", action="store_true")
         p.add_argument("-d", "--database", dest="db")
+        add_auto_update_args(p)
         p.add_argument("-D", "--directory", action="store_true")
         p.add_argument("--dirs-only", action="store_true")
         p.add_argument("--full-path", action="store_true")
@@ -510,7 +523,16 @@ def cmd_duc(
         p.add_argument("-n", "--name-sort", action="store_true")
         p.add_argument("-R", "--recursive", action="store_true")
         ns = p.parse_args(rest)
-        db = open_ro_db(ns.db or global_db, "dirindex duc ls", config_path=global_conf)
+        eff_auto = ns.auto_update if ns.auto_update is not None else global_auto
+        db = open_ro_db(
+            ns.db or global_db,
+            "dirindex duc ls",
+            config_path=global_conf,
+            target_paths=ns.paths or None,
+            auto_update=eff_auto,
+            verbose=global_verbose,
+            quiet=global_quiet,
+        )
         if db is None:
             return 1
         try:
@@ -528,11 +550,21 @@ def cmd_duc(
         p.add_argument("path", nargs="?", metavar="PATH")
         p.add_argument("-a", "--apparent", action="store_true")
         p.add_argument("-d", "--database", dest="db")
+        add_auto_update_args(p)
         p.add_argument("-x", "--exclude-files", action="store_true")
         p.add_argument("-s", "--min_size", "--min-size", dest="min_size", default="0")
         ns = p.parse_args(rest)
         min_sz = parse_size_spec(ns.min_size) if ns.min_size and ns.min_size != "0" else 0
-        db = open_ro_db(ns.db or global_db, f"dirindex duc {sub}", config_path=global_conf)
+        eff_auto = ns.auto_update if ns.auto_update is not None else global_auto
+        db = open_ro_db(
+            ns.db or global_db,
+            f"dirindex duc {sub}",
+            config_path=global_conf,
+            target_paths=[ns.path] if ns.path else None,
+            auto_update=eff_auto,
+            verbose=global_verbose,
+            quiet=global_quiet,
+        )
         if db is None:
             return 1
         try:
@@ -546,6 +578,7 @@ def cmd_duc(
         p.add_argument("path", nargs="?", metavar="PATH")
         p.add_argument("-a", "--apparent", action="store_true")
         p.add_argument("-d", "--database", dest="db")
+        add_auto_update_args(p)
         p.add_argument("-f", "--format", dest="fmt", choices=["svg", "html", "png"], default=None)
         p.add_argument("-l", "--levels", type=int, default=4)
         p.add_argument("-o", "--output", default="duc.svg")
@@ -553,7 +586,16 @@ def cmd_duc(
         p.add_argument("--ring-gap", type=int, default=2)
         p.add_argument("-s", "--size", type=int, default=800)
         ns = p.parse_args(rest)
-        db = open_ro_db(ns.db or global_db, "dirindex duc graph", config_path=global_conf)
+        eff_auto = ns.auto_update if ns.auto_update is not None else global_auto
+        db = open_ro_db(
+            ns.db or global_db,
+            "dirindex duc graph",
+            config_path=global_conf,
+            target_paths=[ns.path] if ns.path else None,
+            auto_update=eff_auto,
+            verbose=global_verbose,
+            quiet=global_quiet,
+        )
         if db is None:
             return 1
         try:
@@ -571,10 +613,20 @@ def cmd_duc(
         p.add_argument("-b", "--bytes", action="store_true")
         p.add_argument("--count", action="store_true")
         p.add_argument("-d", "--database", dest="db")
+        add_auto_update_args(p)
         p.add_argument("-n", "--name-sort", action="store_true")
         p.add_argument("--no-color", action="store_true")
         ns = p.parse_args(rest)
-        db = open_ro_db(ns.db or global_db, "dirindex duc ui", config_path=global_conf)
+        eff_auto = ns.auto_update if ns.auto_update is not None else global_auto
+        db = open_ro_db(
+            ns.db or global_db,
+            "dirindex duc ui",
+            config_path=global_conf,
+            target_paths=[ns.path] if ns.path else None,
+            auto_update=eff_auto,
+            verbose=global_verbose,
+            quiet=global_quiet,
+        )
         if db is None:
             return 1
         try:
@@ -590,7 +642,15 @@ def cmd_duc(
     if sub == "gui":
         from .gui import cmd_gui
 
-        return cmd_gui(rest, global_db=global_db, global_conf=global_conf, open_ro_db=open_ro_db)
+        return cmd_gui(
+            rest,
+            global_db=global_db,
+            global_conf=global_conf,
+            global_auto=global_auto,
+            global_verbose=global_verbose,
+            global_quiet=global_quiet,
+            open_ro_db=open_ro_db,
+        )
 
     print(f"dirindex duc: unknown subcommand: {sub}", file=sys.stderr)
     _print_duc_help(sys.stderr)

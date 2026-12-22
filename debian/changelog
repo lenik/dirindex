@@ -1,3 +1,16 @@
+dirindex (0.4.0) unstable; urgency=medium
+
+  * Exclude removable disks (USB, SD, external/dm-crypt drives) from
+    indexing by default (EXCLUDE_REMOVABLE=yes, --no-exclude-removable)
+  * Use local <disk>/.dirindex database when querying or updating paths
+    on a removable disk; non-removable queries never recurse into
+    removable disks
+  * Add --auto/--noauto options and DIRINDEX_AUTO=1|0 env var for
+    automatic index update on access (enabled by default on removable
+    disks)
+
+ -- Lenik (谢继雷) <lenik@bodz.net>  Tue, 22 Dec 2026 15:55:41 +0800
+
 dirindex (0.3.1) unstable; urgency=medium
 
   * Fix non-root read-only access to WAL-mode databases: fall back to

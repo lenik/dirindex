@@ -18,6 +18,7 @@ from .blob import FileRecord, pack_files_blob, unpack_files_blob
 from .config import detect_mount_prunes, is_cachedir_tag_dir, parse_conf_file
 from .db import DirIndexDB, mode_to_ftype
 from .formatters import join_child_path, normalize_path
+from .removable import detect_removable_mounts
 from .indexer_ops import (
     IndexStats,
     IndexerSqlMixin,
@@ -57,6 +58,7 @@ class DirectoryIndexer(IndexerSqlMixin):
         prune_fs: Sequence[str] = (),
         prune_bind_mounts: bool = False,
         exclude_caches: bool = False,
+        exclude_removable: bool = True,
         default_prunes: bool = True,
         fast_mtime_skip: bool = True,
         full_rescan: bool = False,
@@ -72,6 +74,7 @@ class DirectoryIndexer(IndexerSqlMixin):
         self.prune_fs = list(prune_fs)
         self.prune_bind_mounts = prune_bind_mounts
         self.exclude_caches = exclude_caches
+        self.exclude_removable = exclude_removable
         self.default_prunes = default_prunes
         self.fast_mtime_skip = fast_mtime_skip
         self.full_rescan = full_rescan
@@ -91,6 +94,8 @@ class DirectoryIndexer(IndexerSqlMixin):
                     prune_bind_mounts=self.prune_bind_mounts,
                 )
             )
+        if self.exclude_removable:
+            prunes.update(detect_removable_mounts())
         prunes.discard(root_path)
         anc = os.path.dirname(root_path)
         while anc and anc != root_path:
@@ -99,6 +104,13 @@ class DirectoryIndexer(IndexerSqlMixin):
             if nxt == anc:
                 break
             anc = nxt
+        # Exclude the active database file and its SQLite/lock sidecars (e.g. <disk>/.dirindex)
+        if getattr(self.db, "db_path", None) and self.db.db_path != ":memory:":
+            db_real = normalize_path(self.db.db_path)
+            for suffix in ("", "-wal", "-shm", "-journal", ".lock"):
+                p = db_real + suffix
+                if p != root_path:
+                    prunes.add(p)
         return prunes
 
     def _is_excluded(self, name: str, full_path: str, prunes: Set[str]) -> bool:

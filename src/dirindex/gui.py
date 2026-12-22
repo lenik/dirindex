@@ -13,6 +13,7 @@ from typing import Callable, List, Optional, Sequence, TextIO
 from . import __version__
 from .db import DirIndexDB, Entry
 from .formatters import format_count, format_mtime_ns, format_size, normalize_path
+from .removable import add_auto_update_args
 from .gui_canvas import create_chart_panel_class
 
 
@@ -396,6 +397,9 @@ def cmd_gui(
     *,
     global_db: Optional[str],
     global_conf: Optional[str] = None,
+    global_auto: Optional[bool] = None,
+    global_verbose: int = 0,
+    global_quiet: bool = False,
     open_ro_db: Callable,
 ) -> int:
     p = argparse.ArgumentParser(
@@ -404,6 +408,7 @@ def cmd_gui(
     )
     p.add_argument("dir", nargs="?", metavar="DIR", help="Directory to visualize")
     p.add_argument("-d", "--db", "--database", dest="db", help="SQLite database path")
+    add_auto_update_args(p)
     p.add_argument("-a", "--apparent-size", "--apparent", dest="apparent_size", action="store_true", help="Show apparent size by default")
     p.add_argument("--si", action="store_true", help="Use SI (base-10) size prefixes")
     p.add_argument("--chart", choices=["rings", "treemap"], default="rings", help="Initial chart type")
@@ -411,7 +416,16 @@ def cmd_gui(
     p.add_argument("--dark", action="store_true", help="Use dark chart theme")
     ns = p.parse_args(list(args))
 
-    db = open_ro_db(ns.db or global_db, "dirindex gui", config_path=global_conf)
+    eff_auto = ns.auto_update if ns.auto_update is not None else global_auto
+    db = open_ro_db(
+        ns.db or global_db,
+        "dirindex gui",
+        config_path=global_conf,
+        target_paths=[ns.dir] if ns.dir else None,
+        auto_update=eff_auto,
+        verbose=global_verbose,
+        quiet=global_quiet,
+    )
     if db is None:
         return 1
     try:

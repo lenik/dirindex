@@ -6,7 +6,7 @@ _dirindex()
 	_init_completion || return
 
 	local cmds="update locate du dust duc ncdu gdu baobab gui info config version"
-	local global_opts="-c --config -d --db --database -v --verbose -q --quiet -h --help --version"
+	local global_opts="-c --config -d --db --database --auto --noauto -v --verbose -q --quiet -h --help --version"
 
 	# Find the subcommand if already given
 	local cmd="" i=1
@@ -68,37 +68,37 @@ _dirindex()
 	if [[ $cur == -* ]]; then
 		case "$cmd" in
 			update)
-				COMPREPLY=($(compgen -W '-c --config -d --db --database -o --output -U --database-root -x --one-file-system --exclude --exclude-caches --prune --no-default-prunes --no-prunefs --no-prune-bind-mounts -m --fast --mtime-skip --check-files -f --full --remove-root --vacuum --progress -v --verbose -q --quiet -h --help --version' -- "$cur"))
+				COMPREPLY=($(compgen -W '-c --config -d --db --database -o --output -U --database-root -x --one-file-system --exclude --exclude-caches --prune --no-default-prunes --no-prunefs --no-prune-bind-mounts --no-exclude-removable -m --fast --mtime-skip --check-files -f --full --remove-root --vacuum --progress -v --verbose -q --quiet -h --help --version' -- "$cur"))
 				;;
 			config)
 				COMPREPLY=($(compgen -W '-c --config --init -f --force --json -h --help' -- "$cur"))
 				;;
 			locate)
-				COMPREPLY=($(compgen -W '-d --db --database -b --basename -w --wholename -i --ignore-case -c --count -l --limit -0 --null -r --regexp --regex -e --existing -t --type -L --long --si -P --prefix --dir -h --help' -- "$cur"))
+				COMPREPLY=($(compgen -W '-d --db --database --auto --noauto -b --basename -w --wholename -i --ignore-case -c --count -l --limit -0 --null -r --regexp --regex -e --existing -t --type -L --long --si -P --prefix --dir -h --help' -- "$cur"))
 				;;
 			du)
-				COMPREPLY=($(compgen -W '--db --database -a --all -s --summarize -d --max-depth -h --human-readable --si -b --bytes -k -m -B --block-size --apparent-size -c --total --time --time-style --files --count -S --separate-dirs -t --threshold -0 --null --sort --help' -- "$cur"))
+				COMPREPLY=($(compgen -W '--db --database --auto --noauto -a --all -s --summarize -d --max-depth -h --human-readable --si -b --bytes -k -m -B --block-size --apparent-size -c --total --time --time-style --files --count -S --separate-dirs -t --threshold -0 --null --sort --help' -- "$cur"))
 				;;
 			dust)
-				COMPREPLY=($(compgen -W '--db --database -d --depth -n --number-of-lines -p --full-paths -s --apparent-size -r --reverse -c --no-colors -C --force-colors --dim -b --no-percent-bars -B --bars-on-right -z --min-size -R --screen-reader --skip-total -f --filecount -i --ignore-hidden -e --filter -v --invert-filter -t --file-types -D --only-dir -F --only-file -w --terminal-width -o --output-format -j --output-json -m --filetime -h --help' -- "$cur"))
+				COMPREPLY=($(compgen -W '--db --database --auto --noauto -d --depth -n --number-of-lines -p --full-paths -s --apparent-size -r --reverse -c --no-colors -C --force-colors --dim -b --no-percent-bars -B --bars-on-right -z --min-size -R --screen-reader --skip-total -f --filecount -i --ignore-hidden -e --filter -v --invert-filter -t --file-types -D --only-dir -F --only-file -w --terminal-width -o --output-format -j --output-json -m --filetime -h --help' -- "$cur"))
 				;;
 			duc)
 				COMPREPLY=($(compgen -W 'index info ls xml json graph ui gui help -h --help' -- "$cur"))
 				;;
 			ncdu)
-				COMPREPLY=($(compgen -W '-d --db --database --si --apparent-size -e --extended --show-itemcount --show-mtime --show-percent --hide-graph --graph-style --sort --hide-hidden --group-directories-first --color -o --output -n --non-interactive -h --help' -- "$cur"))
+				COMPREPLY=($(compgen -W '-d --db --database --auto --noauto --si --apparent-size -e --extended --show-itemcount --show-mtime --show-percent --hide-graph --graph-style --sort --hide-hidden --group-directories-first --color -o --output -n --non-interactive -h --help' -- "$cur"))
 				;;
 			gdu)
-				COMPREPLY=($(compgen -W '--db --database -a --show-apparent-size -B --show-relative-size -C --show-item-count -M --show-mtime --si -H --no-hidden -c --no-color -n --non-interactive -s --summarize --no-prefix -o --output-file -h --help' -- "$cur"))
+				COMPREPLY=($(compgen -W '--db --database --auto --noauto -a --show-apparent-size -B --show-relative-size -C --show-item-count -M --show-mtime --si -H --no-hidden -c --no-color -n --non-interactive -s --summarize --no-prefix -o --output-file -h --help' -- "$cur"))
 				;;
 			baobab)
-				COMPREPLY=($(compgen -W '-d --db --database -a --apparent-size --si --chart -h --help' -- "$cur"))
+				COMPREPLY=($(compgen -W '-d --db --database --auto --noauto -a --apparent-size --si --chart -h --help' -- "$cur"))
 				;;
 			gui)
-				COMPREPLY=($(compgen -W '-d --db --database -a --apparent-size --si --chart -l --levels --dark -h --help' -- "$cur"))
+				COMPREPLY=($(compgen -W '-d --db --database --auto --noauto -a --apparent-size --si --chart -l --levels --dark -h --help' -- "$cur"))
 				;;
 			info)
-				COMPREPLY=($(compgen -W '-d --db --database --json --si -b --bytes -h --help' -- "$cur"))
+				COMPREPLY=($(compgen -W '-d --db --database --auto --noauto --json --si -b --bytes -h --help' -- "$cur"))
 				;;
 		esac
 		return
