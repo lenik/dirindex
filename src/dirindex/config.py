@@ -75,6 +75,13 @@ def _parse_bool(val: str, default: bool = False) -> bool:
     return default
 
 
+def _parse_int(val: str, default: int = 0) -> int:
+    try:
+        return int(val.strip())
+    except (ValueError, AttributeError):
+        return default
+
+
 def parse_conf_file(path: str) -> Dict[str, str]:
     """Parse shell-style KEY=VALUE config file (compatible with /etc/updatedb.conf)."""
     cfg: Dict[str, str] = {}
@@ -114,6 +121,7 @@ class DirIndexConfig:
     exclude_caches: bool = False
     exclude_removable: bool = True
     world_readable: bool = True
+    jobs: int = 0
 
     @property
     def db_path(self) -> str:
@@ -223,6 +231,7 @@ def load_config(
         exclude_caches=_parse_bool(raw.get("EXCLUDE_CACHES", "no"), False),
         exclude_removable=_parse_bool(raw.get("EXCLUDE_REMOVABLE", "yes"), True),
         world_readable=_parse_bool(raw.get("WORLD_READABLE", "yes"), True),
+        jobs=max(0, _parse_int(raw.get("JOBS", "0"), 0)),
     )
 
 
@@ -354,6 +363,9 @@ def render_user_config_template(datadir: Optional[str] = None, roots: Optional[S
         "\n"
         "# Exclude removable disks (USB drives, SD cards, etc.) by default (yes/no)\n"
         'EXCLUDE_REMOVABLE="yes"\n'
+        "\n"
+        "# Max concurrent drive scanner workers (0 = auto, capped by RAM & CPU; 1 = sequential)\n"
+        'JOBS="0"\n'
     )
 
 
@@ -397,6 +409,7 @@ def run_config_cmd(
             "exclude_caches": cfg.exclude_caches,
             "exclude_removable": cfg.exclude_removable,
             "world_readable": cfg.world_readable,
+            "jobs": cfg.jobs,
         }
         stream.write(json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
         return 0
@@ -410,6 +423,7 @@ def run_config_cmd(
     stream.write(f"ONE_FILE_SYSTEM:    {'yes' if cfg.one_file_system else 'no'}\n")
     stream.write(f"EXCLUDE_CACHES:     {'yes' if cfg.exclude_caches else 'no'}\n")
     stream.write(f"EXCLUDE_REMOVABLE:  {'yes' if cfg.exclude_removable else 'no'}\n")
+    stream.write(f"JOBS:               {cfg.jobs if cfg.jobs > 0 else '0 (auto)'}\n")
     stream.write(f"PRUNENAMES:         {' '.join(cfg.prunenames) or '(none)'}\n")
     stream.write(f"PRUNEPATHS:         {' '.join(cfg.prunepaths) or '(none)'}\n")
     stream.write(f"PRUNEFS:            {len(cfg.prunefs)} types\n")

@@ -23,6 +23,17 @@ re-walking the filesystem.
   - Skips SQLite & FTS5 writes for unchanged files and directories.
   - `--fast` (`-m`) skips `scandir()` on directories whose `mtime`/`ctime` has
     not changed since the last scan.
+  - **Concurrent multi-drive scanning & in-memory batching** (`-j` / `--jobs`,
+    `JOBS` in `dirindex.conf`): discovers mounted filesystems and their
+    underlying physical disks via `/proc/self/mountinfo` + `/sys/dev/block`.
+    Partitions on the same rotational HDD spindle are serialized to prevent
+    seek thrashing, while distinct drives (and separate filesystems/LVs on
+    multi-queue NVMe/SSDs) are scanned concurrently in forked worker processes
+    (with threading fallback on non-POSIX platforms). Workers collect complete
+    directory rows, compressed file blobs, and FTS5 texts in bounded memory
+    batches (`<= 1,000` dirs or `<= 4 MiB` per batch) and feed a single SQLite
+    writer using `executemany()`. Default concurrency (`-j 0`) is
+    automatically capped by `min(drive_groups, cpu_count, avail_ram_MiB // 256, 8)`.
   - Subtree updates inside an already indexed root roll up aggregates to
     ancestor directories automatically.
 - **Setuid-root `dirindex-update`**: compiled C launcher that sanitizes the
@@ -47,6 +58,10 @@ dirindex -d ~/my.db update /path/to/dir1 /path/to/dir2
 
 # Ultra-fast incremental update skipping unchanged directory mtimes
 dirindex update --fast /path/to/dir
+
+# Control concurrent physical-drive workers (0 = auto [default], 1 = sequential)
+dirindex update -j 0 /
+dirindex update -j 1 /
 
 # Show live progress (current directory, counts, elapsed time) on stderr
 dirindex update --progress /path/to/dir
@@ -75,7 +90,7 @@ dirindex version
 - **System configuration**: `/etc/dirindex.conf` (modeled on `/etc/updatedb.conf`),
   configuring `DATADIR` (default `/var/lib/dirindex`), `ROOTS`, `PRUNE_BIND_MOUNTS`,
   `PRUNEPATHS`, `PRUNENAMES`, `PRUNEFS`, `ONE_FILE_SYSTEM`, `EXCLUDE_CACHES`,
-  and `WORLD_READABLE`.
+  `EXCLUDE_REMOVABLE`, `WORLD_READABLE`, and `JOBS` (default `0` = auto).
 - **User / build-dir configuration**: running from a Meson build directory or as
   a non-root user automatically reads `~/.config/dirindex/dirindex.conf` and
   defaults `DATADIR` to `~/.cache/dirindex` (run `dirindex config --init` to
@@ -102,6 +117,47 @@ meson setup /build -Dsetuid=true
 ninja -C /build
 sudo meson install -C /build
 ```
+
+## Performance Benchmarks
+
+Measured on a real multi-filesystem Linux server (`s1`: Intel Xeon Gold 6248,
+80 CPUs, 125 GiB RAM, Python 3.13.5, SQLite 3.46.1) indexing `/` across
+**9,332,000 entries** (**8,125,934 files** + **1,206,034 directories**,
+**1.1 TiB** total allocated data) spanning 7 detected drive groups (`/`, `/var`,
+`/home` on Intel NVMe `nvme1n1` + `/mnt/large` on 2× SATA SSD LVM `sda+sdb` +
+`/boot/efi`, `/etc/pve`, `/var/lib/lxcfs`):
+
+### Initial Full Index (`/`, 9.33M entries, 1.1 TiB)
+
+| Version / Mode | Wall Time | Speedup vs v0.3.1 | Peak RSS (parent) | DB Size |
+|---|---:|---:|---:|---:|
+| `v0.3.1` (baseline: sequential, per-dir SQL) | `335.57 s` (5m 36s) | `1.00×` | `113.0 MiB` | `548 MiB` |
+| `v0.5.0 -j 1` (single worker + in-memory batching) | `286.35 s` (4m 46s) | `1.17×` (`-14.7%`) | `108.0 MiB` | `558 MiB` |
+| `v0.5.0 -j 0` (7 threads, GIL-limited) | `220.72 s` (3m 41s) | `1.52×` (`-34.2%`) | `177.1 MiB` | `558 MiB` |
+| **`v0.5.0 -j 0` (auto: 7 forked processes + batching)** | **`173.41 s` (2m 53s)** | **`1.94×` (`-48.3%`)** | **`108.2 MiB`** | `555 MiB` |
+
+### Incremental Fast-Skip Update (`/`, 1.21M dirs, ~800 modified entries)
+
+| Version / Mode | Wall Time (warm) | Speedup vs v0.3.1 | Speedup vs `-j 1` | Peak RSS |
+|---|---:|---:|---:|---:|
+| `v0.3.1` (baseline: sequential) | `15.62 s` | `1.00×` | — | `985.7 MiB` |
+| `v0.5.0 -j 1` (single worker) | `16.15 s` | `0.97×` | `1.00×` | `985.9 MiB` |
+| `v0.5.0 -j 0` (7 threads, GIL contention) | `21.23 s` | `0.74×` | `0.76×` | `989.5 MiB` |
+| **`v0.5.0 -j 0` (auto: 7 forked processes + batching)** | **`10.23 s`** | **`1.53×` (`-34.5%`)** | **`1.58×` (`-36.7%`)** | `995.6 MiB` |
+| `v0.5.0 -j 4` (4 forked processes + batching) | `10.19 s` | `1.53×` (`-34.8%`) | `1.59×` (`-36.9%`) | `996.2 MiB` |
+
+Notes:
+- **In-memory batching alone (`-j 1`)** cuts initial index wall time by **14.7%**
+  and lowers peak RSS by eliminating per-directory `UPDATE dirs` round-trips,
+  skipping redundant `zlib.decompress()` when building FTS5 trigram text, and
+  writing via `executemany()`.
+- **Forked per-drive processes (`-j 0`, default)** avoid CPython GIL contention
+  across both `scandir()`/`pack_files_blob()` (initial scan) and `os.lstat()`
+  (incremental fast-skip), achieving **1.94×** faster full indexing (**-162 s**)
+  and **1.53×** faster warm incremental updates (**10.2 s** total, of which
+  `4.6 s` is the single sequential SQLite directory-cache preload).
+- Schema `v2 → v3` auto-migration on the 548 MiB / 9.33M-entry database
+  completed in **0.5 s**.
 
 ## Build and test
 

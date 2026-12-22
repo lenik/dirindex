@@ -1,3 +1,23 @@
+dirindex (0.5.0) unstable; urgency=medium
+
+  * Add concurrent physical-drive indexing and in-memory batched SQLite
+    writes (-j/--jobs, JOBS config option)
+  * Group mounted filesystems by underlying physical disk via
+    /proc/self/mountinfo and /sys/dev/block: serialize partitions on the
+    same rotational HDD spindle while scanning distinct drives and
+    SSD/NVMe filesystems concurrently in forked worker processes (with
+    threading fallback)
+  * Bound default concurrency by available RAM (256 MiB/worker), CPU
+    count, and a protective cap of 8 workers; bound per-worker batches
+    to 1,000 dirs or 4 MiB
+  * Eliminate redundant per-directory UPDATE and zlib.decompress()
+    during initial indexing via bottom-up in-memory collection and
+    executemany() batch inserts
+  * Document concurrent indexing and s1 9.33M-entry benchmark results
+    (1.94x faster initial index, 1.53x faster incremental update)
+
+ -- Lenik (谢继雷) <lenik@bodz.net>  Tue, 22 Dec 2026 16:59:48 +0800
+
 dirindex (0.4.0) unstable; urgency=medium
 
   * Exclude removable disks (USB, SD, external/dm-crypt drives) from

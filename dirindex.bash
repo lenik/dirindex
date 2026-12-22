@@ -68,7 +68,7 @@ _dirindex()
 	if [[ $cur == -* ]]; then
 		case "$cmd" in
 			update)
-				COMPREPLY=($(compgen -W '-c --config -d --db --database -o --output -U --database-root -x --one-file-system --exclude --exclude-caches --prune --no-default-prunes --no-prunefs --no-prune-bind-mounts --no-exclude-removable -m --fast --mtime-skip --check-files -f --full --remove-root --vacuum --progress -v --verbose -q --quiet -h --help --version' -- "$cur"))
+				COMPREPLY=($(compgen -W '-c --config -d --db --database -o --output -U --database-root -x --one-file-system --exclude --exclude-caches --prune --no-default-prunes --no-prunefs --no-prune-bind-mounts --no-exclude-removable -m --fast --mtime-skip --check-files -f --full -j --jobs --remove-root --vacuum --progress -v --verbose -q --quiet -h --help --version' -- "$cur"))
 				;;
 			config)
 				COMPREPLY=($(compgen -W '-c --config --init -f --force --json -h --help' -- "$cur"))
@@ -117,7 +117,7 @@ _dirindex_update()
 	_init_completion || return
 
 	if [[ $cur == -* ]]; then
-		COMPREPLY=($(compgen -W '-d --db --database -x --one-file-system --exclude --prune --no-default-prunes -m --fast --mtime-skip --check-files -f --full --remove-root --vacuum --progress -v --verbose -q --quiet -h --help --version' -- "$cur"))
+		COMPREPLY=($(compgen -W '-d --db --database -x --one-file-system --exclude --prune --no-default-prunes -m --fast --mtime-skip --check-files -f --full -j --jobs --remove-root --vacuum --progress -v --verbose -q --quiet -h --help --version' -- "$cur"))
 		return
 	fi
 	_filedir -d

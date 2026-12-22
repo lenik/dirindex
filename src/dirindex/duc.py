@@ -454,6 +454,7 @@ def cmd_duc(
         p.add_argument("-d", "--database", dest="db")
         p.add_argument("-x", "--one-file-system", action="store_true")
         p.add_argument("-e", "--exclude", action="append", default=[])
+        p.add_argument("-j", "--jobs", type=int, default=None, metavar="N")
         p.add_argument("-p", "--progress", action="store_true")
         p.add_argument("-v", "--verbose", action="count", default=0)
         p.add_argument("-q", "--quiet", action="store_true")
@@ -465,6 +466,8 @@ def cmd_duc(
             u_args.append("-x")
         for ex in ns.exclude:
             u_args.extend(["--exclude", ex])
+        if ns.jobs is not None:
+            u_args.extend(["-j", str(ns.jobs)])
         if ns.progress:
             u_args.append("--progress")
         if ns.quiet:

@@ -15,6 +15,14 @@
 - **基于 `mtime` 的增量更新**（`dirindex update` / `dirindex-update`）：
   - 对未变化的文件与目录跳过 SQLite 与 FTS5 写入。
   - `--fast`（`-m`）对 `mtime`/`ctime` 未变化的目录直接跳过 `scandir()`。
+  - **多物理磁盘并发扫描与内存批量写入**（`-j` / `--jobs`，配置文件中为
+    `JOBS`）：通过 `/proc/self/mountinfo` 与 `/sys/dev/block` 自动识别各挂载点
+    对应的底层物理磁盘。同一机械硬盘（HDD）上的多个分区会串行扫描以避免磁头抖动，
+    而不同物理盘（以及支持多队列的 NVMe/SSD 上的独立文件系统与逻辑卷）会通过
+    `fork` 多进程并发扫描（非 POSIX 平台自动回退至多线程）。工作进程在内存中有界
+    收集完整目录记录、压缩文件 Blob 与 FTS5 文本（每批最多 `1,000` 个目录或
+    `4 MiB`），由主进程通过 `executemany()` 统一批量写入 SQLite。默认并发度
+    （`-j 0`）受 `min(磁盘组数, CPU 核数, 可用内存MiB // 256, 8)` 保护性上限约束。
   - 对已索引根目录下某个子目录执行更新时，自动向上汇总父目录统计。
 - **支持 setuid root 的 `dirindex-update`**：独立编译的 C 启动器，清理危险环境变量并以 `python3 -I` 隔离模式执行固定安装路径的索引脚本；若指定自定义 `-d/--db` 路径则立即永久降权为真实用户，仅在更新系统数据库 `/var/lib/dirindex/dirindex.db` 时保留 root 权限。
 - **基于索引的 `du`、`ncdu`、`gdu`、`baobab` 替代工具**：
@@ -33,6 +41,10 @@ dirindex -d ~/my.db update /path/to/dir1 /path/to/dir2
 
 # 启用 --fast 跳过 mtime 未变化目录的 scandir
 dirindex update --fast /path/to/dir
+
+# 控制多物理盘并发扫描工作进程数（0 = 自动[默认]，1 = 单进程串行）
+dirindex update -j 0 /
+dirindex update -j 1 /
 
 # 在标准错误上实时显示进度（当前目录、计数、耗时）
 dirindex update --progress /path/to/dir
@@ -61,7 +73,7 @@ dirindex version
 - **系统配置**：`/etc/dirindex.conf`（风格对齐 `/etc/updatedb.conf`），可配置
   `DATADIR`（默认 `/var/lib/dirindex`）、`ROOTS`、`PRUNE_BIND_MOUNTS`、
   `PRUNEPATHS`、`PRUNENAMES`、`PRUNEFS`、`ONE_FILE_SYSTEM`、`EXCLUDE_CACHES`、
-  `WORLD_READABLE`。
+  `EXCLUDE_REMOVABLE`、`WORLD_READABLE` 与 `JOBS`（默认 `0` = 自动并发）。
 - **用户 / 构建目录配置**：直接从 Meson 构建目录运行或普通用户运行时，自动读取
   `~/.config/dirindex/dirindex.conf`，`DATADIR` 默认为 `~/.cache/dirindex`
   （可用 `dirindex config --init` 生成模板，`dirindex config` 查看当前生效配置）。
@@ -86,6 +98,44 @@ meson setup /build -Dsetuid=true
 ninja -C /build
 sudo meson install -C /build
 ```
+
+## 性能基准测试
+
+以下数据实测于多文件系统 Linux 服务器 `s1`（Intel Xeon Gold 6248，80 核，
+125 GiB 内存，Python 3.13.5，SQLite 3.46.1），对 `/` 进行全盘索引：共
+**9,332,000 条记录**（**8,125,934 个文件** + **1,206,034 个目录**，实际磁盘占用
+**1.1 TiB**），跨越 7 个自动识别的磁盘组（Intel NVMe `nvme1n1` 上的 `/`、`/var`、
+`/home`，两块 SATA SSD 组成的 LVM `sda+sdb` 上的 `/mnt/large`，以及 `/boot/efi`、
+`/etc/pve`、`/var/lib/lxcfs`）：
+
+### 首次全量索引（`/`，933 万条目，1.1 TiB）
+
+| 版本 / 模式 | 实际耗时（Wall） | 相对 v0.3.1 加速比 | 主进程峰值内存（RSS） | 数据库大小 |
+|---|---:|---:|---:|---:|
+| `v0.3.1`（基线：单进程逐目录 SQL） | `335.57 s`（5分36秒） | `1.00×` | `113.0 MiB` | `548 MiB` |
+| `v0.5.0 -j 1`（单进程 + 内存批量写入） | `286.35 s`（4分46秒） | `1.17×`（`-14.7%`） | `108.0 MiB` | `558 MiB` |
+| `v0.5.0 -j 0`（7 线程，受限于 GIL） | `220.72 s`（3分41秒） | `1.52×`（`-34.2%`） | `177.1 MiB` | `558 MiB` |
+| **`v0.5.0 -j 0`（默认：7 进程并发 + 批量写入）** | **`173.41 s`（2分53秒）** | **`1.94×`（`-48.3%`）** | **`108.2 MiB`** | `555 MiB` |
+
+### 增量快速跳过更新（`/`，121 万目录，约 800 条变更）
+
+| 版本 / 模式 | 实际耗时（热缓存） | 相对 v0.3.1 加速比 | 相对 `-j 1` 加速比 | 峰值内存（RSS） |
+|---|---:|---:|---:|---:|
+| `v0.3.1`（基线：单进程） | `15.62 s` | `1.00×` | — | `985.7 MiB` |
+| `v0.5.0 -j 1`（单进程） | `16.15 s` | `0.97×` | `1.00×` | `985.9 MiB` |
+| `v0.5.0 -j 0`（7 线程，GIL 竞争） | `21.23 s` | `0.74×` | `0.76×` | `989.5 MiB` |
+| **`v0.5.0 -j 0`（默认：7 进程并发 + 批量写入）** | **`10.23 s`** | **`1.53×`（`-34.5%`）** | **`1.58×`（`-36.7%`）** | `995.6 MiB` |
+| `v0.5.0 -j 4`（4 进程并发 + 批量写入） | `10.19 s` | `1.53×`（`-34.8%`） | `1.59×`（`-36.9%`） | `996.2 MiB` |
+
+说明：
+- **仅启用内存批量写入（`-j 1`）** 即可使首次全量索引提速 **14.7%** 且略微降低
+  峰值内存——因为消除了每个目录的二次 `UPDATE dirs` 往返、构建 FTS5 trigram
+  索引时不再重复 `zlib.decompress()`，并通过 `executemany()` 批量写入。
+- **按物理磁盘 `fork` 多进程并发（`-j 0`，默认）** 彻底规避了 CPython GIL 在
+  `scandir()`/`pack_files_blob()`（首次全量）及 `os.lstat()`（增量快速跳过）中的
+  竞争，使首次全量索引提速至 **1.94×**（减少 **162 秒**），热缓存增量更新提速至
+  **1.53×**（总耗时 **10.2 秒**，其中 `4.6 秒` 为单次 SQLite 目录缓存顺序预加载）。
+- 对 548 MiB / 933 万条目的真实库执行 Schema `v2 → v3` 自动迁移仅耗时 **0.5 秒**。
 
 ## 构建与测试
 

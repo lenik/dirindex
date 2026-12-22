@@ -60,8 +60,17 @@ subcommands inspect large trees nearly instantaneously from the index.
   `mtime`. When no _DIR_ is given, refreshes all roots already stored in the
   database (or configured in `/etc/dirindex.conf` when running as root).
   Supports `-x`/`--one-file-system`, `--exclude` _PATTERN_, `--prune` _PATH_,
-  `--no-default-prunes`, `-m`/`--fast`/`--mtime-skip`, `-f`/`--full`,
-  `--remove-root` _DIR_, `--vacuum`, and `--progress`. With `--progress`, a live
+  `--no-default-prunes`, `--no-exclude-removable`, `-m`/`--fast`/`--mtime-skip`,
+  `--check-files`, `-f`/`--full`, `-j`/`--jobs` _N_,
+  `--remove-root` _DIR_, `--vacuum`, and `--progress`. With `-j 0` (the
+  default, or `JOBS="0"` in `dirindex.conf`), *dirindex* detects mounted
+  physical drives via `/proc/self/mountinfo` and `/sys/dev/block`, serializes
+  partitions sharing a rotational HDD spindle, and concurrently scans distinct
+  drives (and separate filesystems/LVs on multi-queue SSDs/NVMe) in forked
+  worker processes feeding bounded in-memory batches into a single SQLite
+  writer; default concurrency is capped by available RAM (`avail_MiB // 256`),
+  CPU cores, and a protective maximum of 8 workers (`-j 1` forces sequential
+  mode). With `--progress`, a live
   status line (directories visited, added/updated/deleted counts, elapsed time,
   and current directory) is written to standard error; when standard error is
   not a terminal, a plain line is printed every few seconds instead.

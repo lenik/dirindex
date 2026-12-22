@@ -75,6 +75,7 @@ def make_update_parser(prog: str) -> argparse.ArgumentParser:
     p.add_argument("-m", "--fast", "--mtime-skip", dest="fast", action="store_true", help="Skip scandir() on directories whose mtime/ctime is unchanged (default)")
     p.add_argument("--check-files", action="store_true", help="Also stat regular files inside directories whose mtime is unchanged")
     p.add_argument("-f", "--full", action="store_true", help="Force full rescan ignoring cached mtime")
+    p.add_argument("-j", "--jobs", type=int, default=None, metavar="N", help="Max concurrent drive-scanning workers (0 = auto based on drives/RAM/CPU, 1 = sequential)")
     p.add_argument("--remove-root", action="append", default=[], metavar="DIR", help="Remove an indexed root from the database")
     p.add_argument("--vacuum", action="store_true", help="Optimize FTS5 index and VACUUM SQLite database after update")
     p.add_argument("--progress", action="store_true", help="Show live progress (current directory, counts, elapsed time) on stderr")
@@ -176,6 +177,7 @@ def auto_update_db(
                 default_prunes=True,
                 fast_mtime_skip=True,
                 full_rescan=False,
+                jobs=cfg.jobs,
                 verbose=verbose,
                 quiet=quiet,
             )
@@ -294,6 +296,7 @@ def _run_update_for_db(
                 default_prunes=not ns.no_default_prunes,
                 fast_mtime_skip=not ns.check_files,
                 full_rescan=ns.full,
+                jobs=cfg.jobs if ns.jobs is None else max(0, ns.jobs),
                 verbose=verbose,
                 quiet=quiet,
                 progress=reporter,

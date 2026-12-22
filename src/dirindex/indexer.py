@@ -27,6 +27,7 @@ from .indexer_ops import (
     _safe_display_path,
     _stat_disk_size,
 )
+from .parallel import index_new_root_batched, update_existing_root_concurrent
 
 # Virtual filesystems auto-pruned when indexing '/' unless --no-default-prunes
 DEFAULT_ROOT_PRUNES = (
@@ -62,6 +63,7 @@ class DirectoryIndexer(IndexerSqlMixin):
         default_prunes: bool = True,
         fast_mtime_skip: bool = True,
         full_rescan: bool = False,
+        jobs: int = 0,
         verbose: int = 0,
         quiet: bool = False,
         progress: Optional[Any] = None,
@@ -78,6 +80,7 @@ class DirectoryIndexer(IndexerSqlMixin):
         self.default_prunes = default_prunes
         self.fast_mtime_skip = fast_mtime_skip
         self.full_rescan = full_rescan
+        self.jobs = jobs
         self.verbose = verbose
         self.quiet = quiet
         self.progress = progress
@@ -206,15 +209,15 @@ class DirectoryIndexer(IndexerSqlMixin):
 
                 if row is None:
                     self._report_phase(f"scanning {root_path}")
-                    entry_id, _agg = self._index_new_dir(
-                        parent_id=None,
+                    entry_id = index_new_root_batched(
+                        self,
                         root_id=root_id,
-                        name="/" if root_path == "/" else os.path.basename(root_path),
-                        dir_path=root_path,
-                        st=root_st,
+                        root_path=root_path,
+                        root_st=root_st,
                         root_dev=root_dev,
                         prunes=prunes,
                         stats=stats,
+                        jobs=self.jobs,
                     )
                     self.conn.execute(
                         "UPDATE roots SET entry_id = ? WHERE id = ?", (entry_id, root_id)
@@ -224,16 +227,29 @@ class DirectoryIndexer(IndexerSqlMixin):
                         self._report_phase(f"loading directory cache for {root_path}")
                         self._preload_dir_children(root_id)
                     try:
-                        self._update_existing_dir(
-                            existing_row=row,
+                        ran_concurrent = update_existing_root_concurrent(
+                            self,
+                            root_row=row,
                             root_id=root_id,
-                            dir_path=root_path,
-                            st=root_st,
+                            root_path=root_path,
+                            root_st=root_st,
                             root_dev=root_dev,
                             last_scan_ns=last_scan_ns,
                             prunes=prunes,
                             stats=stats,
+                            jobs=self.jobs,
                         )
+                        if not ran_concurrent:
+                            self._update_existing_dir(
+                                existing_row=row,
+                                root_id=root_id,
+                                dir_path=root_path,
+                                st=root_st,
+                                root_dev=root_dev,
+                                last_scan_ns=last_scan_ns,
+                                prunes=prunes,
+                                stats=stats,
+                            )
                     finally:
                         self._dir_children_cache = None
 
