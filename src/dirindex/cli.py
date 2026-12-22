@@ -17,12 +17,13 @@ from .cli_update import (
     update_lock as _update_lock,
 )
 from .config import load_config, run_config_cmd
-from .db import DirIndexDB, LegacySchemaError, resolve_db_path
+from .db import DirIndexDB, LegacySchemaError, UnsupportedSchemaError, resolve_db_path
 from .du import run_du
 from .formatters import parse_size_spec
 from .i18n import _, init_i18n
 from .info import run_info
 from .locate import run_locate
+from .migrate import migrate_database
 from .removable import (
     add_auto_update_args,
     detect_removable_mounts,
@@ -63,6 +64,7 @@ def print_main_help(out: TextIO) -> None:
             "      --auto                 enable auto update on access (env: DIRINDEX_AUTO=1;\n"
             "                             default on removable disks)\n"
             "      --noauto               disable auto update on access (env: DIRINDEX_AUTO=0)\n"
+            "      --progress             show live progress / migration animation on stderr\n"
             "  -v, --verbose              increase verbosity (repeatable)\n"
             "  -q, --quiet                suppress non-error output\n"
             "  -h, --help                 display this help and exit\n"
@@ -93,6 +95,7 @@ def _split_global_options(argv: Sequence[str]) -> Tuple_Global:
     db_path: Optional[str] = None
     conf_path: Optional[str] = None
     auto_update: Optional[bool] = None
+    progress = False
     verbose = 0
     quiet = False
     show_help = False
@@ -118,6 +121,9 @@ def _split_global_options(argv: Sequence[str]) -> Tuple_Global:
             i += 1
         elif arg in ("--noauto", "--no-auto"):
             auto_update = False
+            i += 1
+        elif arg == "--progress":
+            progress = True
             i += 1
         elif arg in ("-v", "--verbose"):
             verbose += 1
@@ -158,7 +164,7 @@ def _split_global_options(argv: Sequence[str]) -> Tuple_Global:
 
     cmd = argv[i] if i < n else None
     rest = list(argv[i + 1 :]) if i < n else []
-    return db_path, conf_path, auto_update, verbose, quiet, show_help, show_version, cmd, rest
+    return db_path, conf_path, auto_update, progress, verbose, quiet, show_help, show_version, cmd, rest
 
 
 Tuple_Global = tuple
@@ -171,6 +177,7 @@ def _cmd_update(
     global_conf: Optional[str] = None,
     global_verbose: int,
     global_quiet: bool,
+    global_progress: bool = False,
     prog: str = "dirindex update",
     allow_setuid_delegate: bool = False,
 ) -> int:
@@ -180,6 +187,7 @@ def _cmd_update(
         global_conf=global_conf,
         global_verbose=global_verbose,
         global_quiet=global_quiet,
+        global_progress=global_progress,
         print_version_fn=print_version,
         prog=prog,
         allow_setuid_delegate=allow_setuid_delegate,
@@ -194,6 +202,7 @@ def _open_ro_db(
     target_paths: Optional[Sequence[str]] = None,
     auto_update: Optional[bool] = None,
     verbose: int = 0,
+    progress: bool = False,
     quiet: bool = False,
 ) -> Optional[DirIndexDB]:
     rem_mounts = detect_removable_mounts()
@@ -234,6 +243,7 @@ def _open_ro_db(
             config_path=config_path,
             prog=prog,
             verbose=verbose,
+            progress=progress,
             quiet=quiet,
         )
         if not ok:
@@ -248,9 +258,30 @@ def _open_ro_db(
             file=sys.stderr,
         )
         return None
-    except LegacySchemaError as exc:
+    except UnsupportedSchemaError as exc:
         print(f"{prog}: {exc}", file=sys.stderr)
         return None
+    except LegacySchemaError as exc:
+        # Auto-migrate older schema databases on access when writable.
+        try:
+            with _update_lock(db_path):
+                migrate_database(
+                    db_path,
+                    verbose=verbose,
+                    show_progress=progress,
+                    quiet=quiet,
+                )
+            return DirIndexDB(db_path, read_only=True)
+        except UnsupportedSchemaError as mexc:
+            print(f"{prog}: {mexc}", file=sys.stderr)
+            return None
+        except (BlockingIOError, OSError) as mexc:
+            print(
+                f"{prog}: {exc}\n"
+                f"{prog}: auto-migration failed ({mexc}); run 'dirindex update' with write permissions.",
+                file=sys.stderr,
+            )
+            return None
     except OSError as exc:
         print(f"{prog}: cannot open database {db_path}: {exc}", file=sys.stderr)
         return None
@@ -263,6 +294,7 @@ def _cmd_locate(
     global_conf: Optional[str] = None,
     global_auto: Optional[bool] = None,
     global_verbose: int = 0,
+    global_progress: bool = False,
     global_quiet: bool = False,
     prog: str = "dirindex locate",
 ) -> int:
@@ -303,6 +335,7 @@ def _cmd_locate(
         target_paths=target_paths,
         auto_update=eff_auto,
         verbose=global_verbose,
+        progress=global_progress,
         quiet=global_quiet,
     )
     if db is None:
@@ -337,6 +370,7 @@ def _cmd_du(
     global_conf: Optional[str] = None,
     global_auto: Optional[bool] = None,
     global_verbose: int = 0,
+    global_progress: bool = False,
     global_quiet: bool = False,
 ) -> int:
     p = argparse.ArgumentParser(
@@ -434,6 +468,7 @@ def _cmd_du(
                         target_paths=gpaths,
                         auto_update=eff_auto,
                         verbose=global_verbose,
+                        progress=global_progress,
                         quiet=global_quiet,
                     )
                     if db is None:
@@ -454,6 +489,7 @@ def _cmd_du(
         target_paths=ns.paths or None,
         auto_update=eff_auto,
         verbose=global_verbose,
+        progress=global_progress,
         quiet=global_quiet,
     )
     if db is None:
@@ -479,6 +515,7 @@ def _cmd_ncdu(
     global_conf: Optional[str] = None,
     global_auto: Optional[bool] = None,
     global_verbose: int = 0,
+    global_progress: bool = False,
     global_quiet: bool = False,
 ) -> int:
     p = argparse.ArgumentParser(
@@ -531,6 +568,7 @@ def _cmd_ncdu(
         target_paths=[ns.dir] if ns.dir else None,
         auto_update=eff_auto,
         verbose=global_verbose,
+        progress=global_progress,
         quiet=global_quiet,
     )
     if db is None:
@@ -548,6 +586,7 @@ def _cmd_gdu(
     global_conf: Optional[str] = None,
     global_auto: Optional[bool] = None,
     global_verbose: int = 0,
+    global_progress: bool = False,
     global_quiet: bool = False,
 ) -> int:
     p = argparse.ArgumentParser(
@@ -598,6 +637,7 @@ def _cmd_gdu(
         target_paths=[ns.dir] if ns.dir else None,
         auto_update=eff_auto,
         verbose=global_verbose,
+        progress=global_progress,
         quiet=global_quiet,
     )
     if db is None:
@@ -615,6 +655,7 @@ def _cmd_baobab(
     global_conf: Optional[str] = None,
     global_auto: Optional[bool] = None,
     global_verbose: int = 0,
+    global_progress: bool = False,
     global_quiet: bool = False,
 ) -> int:
     from .baobab import run_baobab
@@ -639,6 +680,7 @@ def _cmd_baobab(
         target_paths=[ns.dir] if ns.dir else None,
         auto_update=eff_auto,
         verbose=global_verbose,
+        progress=global_progress,
         quiet=global_quiet,
     )
     if db is None:
@@ -662,6 +704,7 @@ def _cmd_info(
     global_conf: Optional[str] = None,
     global_auto: Optional[bool] = None,
     global_verbose: int = 0,
+    global_progress: bool = False,
     global_quiet: bool = False,
 ) -> int:
     p = argparse.ArgumentParser(
@@ -682,6 +725,7 @@ def _cmd_info(
         config_path=global_conf,
         auto_update=eff_auto,
         verbose=global_verbose,
+        progress=global_progress,
         quiet=global_quiet,
     )
     if db is None:
@@ -727,7 +771,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         )
 
     try:
-        db_path, conf_path, auto_update, verbose, quiet, show_help, show_version, cmd, rest = _split_global_options(raw_argv[1:])
+        db_path, conf_path, auto_update, progress, verbose, quiet, show_help, show_version, cmd, rest = _split_global_options(raw_argv[1:])
     except ValueError as exc:
         print(f"dirindex: {exc}", file=sys.stderr)
         print("Try 'dirindex --help' for more information.", file=sys.stderr)
@@ -752,6 +796,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             global_db=db_path,
             global_conf=conf_path,
             global_verbose=verbose,
+            global_progress=progress,
             global_quiet=quiet,
             prog="dirindex update",
             allow_setuid_delegate=True,
@@ -763,6 +808,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             global_conf=conf_path,
             global_auto=auto_update,
             global_verbose=verbose,
+            global_progress=progress,
             global_quiet=quiet,
         )
     if cmd == "du":
@@ -772,6 +818,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             global_conf=conf_path,
             global_auto=auto_update,
             global_verbose=verbose,
+            global_progress=progress,
             global_quiet=quiet,
         )
     if cmd == "dust":
@@ -783,6 +830,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             global_conf=conf_path,
             global_auto=auto_update,
             global_verbose=verbose,
+            global_progress=progress,
             global_quiet=quiet,
             open_ro_db=_open_ro_db,
         )
@@ -795,6 +843,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             global_conf=conf_path,
             global_auto=auto_update,
             global_verbose=verbose,
+            global_progress=progress,
             global_quiet=quiet,
             open_ro_db=_open_ro_db,
             cmd_update_fn=_cmd_update,
@@ -806,6 +855,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             global_conf=conf_path,
             global_auto=auto_update,
             global_verbose=verbose,
+            global_progress=progress,
             global_quiet=quiet,
         )
     if cmd == "gdu":
@@ -815,6 +865,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             global_conf=conf_path,
             global_auto=auto_update,
             global_verbose=verbose,
+            global_progress=progress,
             global_quiet=quiet,
         )
     if cmd == "baobab":
@@ -824,6 +875,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             global_conf=conf_path,
             global_auto=auto_update,
             global_verbose=verbose,
+            global_progress=progress,
             global_quiet=quiet,
         )
     if cmd == "gui":
@@ -835,6 +887,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             global_conf=conf_path,
             global_auto=auto_update,
             global_verbose=verbose,
+            global_progress=progress,
             global_quiet=quiet,
             open_ro_db=_open_ro_db,
         )
@@ -845,6 +898,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             global_conf=conf_path,
             global_auto=auto_update,
             global_verbose=verbose,
+            global_progress=progress,
             global_quiet=quiet,
         )
 

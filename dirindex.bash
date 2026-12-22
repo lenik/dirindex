@@ -6,7 +6,7 @@ _dirindex()
 	_init_completion || return
 
 	local cmds="update locate du dust duc ncdu gdu baobab gui info config version"
-	local global_opts="-c --config -d --db --database --auto --noauto -v --verbose -q --quiet -h --help --version"
+	local global_opts="-c --config -d --db --database --auto --noauto --progress -v --verbose -q --quiet -h --help --version"
 
 	# Find the subcommand if already given
 	local cmd="" i=1

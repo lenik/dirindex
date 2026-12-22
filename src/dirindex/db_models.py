@@ -20,7 +20,7 @@ from .config import (
 )
 from .formatters import join_child_path
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 SYSTEM_DB_PATH = os.path.join(SYSTEM_DATADIR, DB_FILENAME)
 
@@ -46,8 +46,20 @@ FTYPE_NAMES = {
 }
 
 
-class LegacySchemaError(RuntimeError):
-    """Raised when opening an incompatible legacy schema DB in read-only mode."""
+class SchemaError(RuntimeError):
+    """Base error for database schema version mismatches."""
+
+    def __init__(self, message: str, *, db_version: Optional[int] = None) -> None:
+        super().__init__(message)
+        self.db_version = db_version
+
+
+class LegacySchemaError(SchemaError):
+    """Raised when opening an older schema DB in read-only mode without migration."""
+
+
+class UnsupportedSchemaError(SchemaError):
+    """Raised when opening a DB whose schema version is newer than this dirindex supports."""
 
 
 def mode_to_ftype(mode: int) -> int:
@@ -166,7 +178,7 @@ SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
-);
+) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS roots (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -205,6 +217,8 @@ CREATE TABLE IF NOT EXISTS dirs (
     files_blob BLOB,
     UNIQUE(parent_id, name)
 );
+
+CREATE INDEX IF NOT EXISTS idx_dirs_root_id ON dirs(root_id);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS dirs_fts USING fts5(
     txt,

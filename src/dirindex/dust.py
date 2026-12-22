@@ -518,6 +518,7 @@ def cmd_dust(
     global_conf: Optional[str] = None,
     global_auto: Optional[bool] = None,
     global_verbose: int = 0,
+    global_progress: bool = False,
     global_quiet: bool = False,
     open_ro_db,
 ) -> int:
@@ -570,6 +571,7 @@ def cmd_dust(
         target_paths=ns.paths or None,
         auto_update=eff_auto,
         verbose=global_verbose,
+        progress=global_progress,
         quiet=global_quiet,
     )
     if db is None:

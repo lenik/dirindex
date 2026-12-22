@@ -419,6 +419,7 @@ def cmd_duc(
     global_conf: Optional[str] = None,
     global_auto: Optional[bool] = None,
     global_verbose: int = 0,
+    global_progress: bool = False,
     global_quiet: bool = False,
     open_ro_db: Callable,
     cmd_update_fn: Callable,
@@ -441,6 +442,7 @@ def cmd_duc(
             global_conf=global_conf,
             global_auto=global_auto,
             global_verbose=global_verbose,
+            global_progress=global_progress,
             global_quiet=global_quiet,
             open_ro_db=open_ro_db,
             cmd_update_fn=cmd_update_fn,
@@ -474,6 +476,7 @@ def cmd_duc(
             global_db=global_db,
             global_conf=global_conf,
             global_verbose=global_verbose,
+            global_progress=global_progress,
             global_quiet=global_quiet,
             prog="dirindex duc index",
             allow_setuid_delegate=True,
@@ -494,6 +497,7 @@ def cmd_duc(
             config_path=global_conf,
             auto_update=eff_auto,
             verbose=global_verbose,
+            progress=global_progress,
             quiet=global_quiet,
         )
         if db is None:
@@ -531,6 +535,7 @@ def cmd_duc(
             target_paths=ns.paths or None,
             auto_update=eff_auto,
             verbose=global_verbose,
+            progress=global_progress,
             quiet=global_quiet,
         )
         if db is None:
@@ -563,6 +568,7 @@ def cmd_duc(
             target_paths=[ns.path] if ns.path else None,
             auto_update=eff_auto,
             verbose=global_verbose,
+            progress=global_progress,
             quiet=global_quiet,
         )
         if db is None:
@@ -594,6 +600,7 @@ def cmd_duc(
             target_paths=[ns.path] if ns.path else None,
             auto_update=eff_auto,
             verbose=global_verbose,
+            progress=global_progress,
             quiet=global_quiet,
         )
         if db is None:
@@ -625,6 +632,7 @@ def cmd_duc(
             target_paths=[ns.path] if ns.path else None,
             auto_update=eff_auto,
             verbose=global_verbose,
+            progress=global_progress,
             quiet=global_quiet,
         )
         if db is None:
@@ -648,6 +656,7 @@ def cmd_duc(
             global_conf=global_conf,
             global_auto=global_auto,
             global_verbose=global_verbose,
+            global_progress=global_progress,
             global_quiet=global_quiet,
             open_ro_db=open_ro_db,
         )

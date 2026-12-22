@@ -8,6 +8,15 @@ dirindex (0.4.0) unstable; urgency=medium
   * Add --auto/--noauto options and DIRINDEX_AUTO=1|0 env var for
     automatic index update on access (enabled by default on removable
     disks)
+  * Optimize database schema to v3: add idx_dirs_root_id on
+    dirs(root_id), PRAGMA user_version, auto_vacuum=INCREMENTAL, WITHOUT
+    ROWID on meta, PRAGMA optimize on finalize, and join-free
+    find_enclosing_root()
+  * Add versioned step-by-step auto-migration framework (v1 -> v2 -> v3)
+    triggered automatically on both update and read queries, with
+    migrating... notice on stderr, detailed logs on -v, and live spinner
+    progress on --progress or -vv; reject newer unsupported schema
+    versions cleanly
 
  -- Lenik (谢继雷) <lenik@bodz.net>  Tue, 22 Dec 2026 15:55:41 +0800
 

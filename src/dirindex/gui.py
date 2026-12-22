@@ -399,6 +399,7 @@ def cmd_gui(
     global_conf: Optional[str] = None,
     global_auto: Optional[bool] = None,
     global_verbose: int = 0,
+    global_progress: bool = False,
     global_quiet: bool = False,
     open_ro_db: Callable,
 ) -> int:
@@ -424,6 +425,7 @@ def cmd_gui(
         target_paths=[ns.dir] if ns.dir else None,
         auto_update=eff_auto,
         verbose=global_verbose,
+        progress=global_progress,
         quiet=global_quiet,
     )
     if db is None:

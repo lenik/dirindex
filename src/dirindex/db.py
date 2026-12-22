@@ -30,6 +30,8 @@ from .db_models import (
     SCHEMA_SQL,
     SCHEMA_VERSION,
     SYSTEM_DB_PATH,
+    SchemaError,
+    UnsupportedSchemaError,
     _DIR_COLS,
     _DIR_COLS_D,
     _DIR_COLS_D_WITH_BLOB,
@@ -43,11 +45,13 @@ from .db_models import (
     user_db_path,
 )
 from .formatters import join_child_path
+from .migrate import detect_schema_version, migrate_database
 
 __all__ = [
     "DirIndexDB", "Entry", "FTYPE_BLK", "FTYPE_CHR", "FTYPE_DIR", "FTYPE_FIFO",
     "FTYPE_NAMES", "FTYPE_OTHER", "FTYPE_REG", "FTYPE_SOCK", "FTYPE_SYMLINK",
     "LegacySchemaError", "RootInfo", "SCHEMA_SQL", "SCHEMA_VERSION", "SYSTEM_DB_PATH",
+    "SchemaError", "UnsupportedSchemaError",
     "_DIR_COLS", "_DIR_COLS_D", "_DIR_COLS_D_WITH_BLOB", "_DIR_COLS_WITH_BLOB",
     "_dir_row_to_entry", "_file_record_to_entry", "mode_to_ftype", "resolve_db_path",
     "unpack_dir_file_entries", "user_db_path",
@@ -55,9 +59,17 @@ __all__ = [
 
 
 class DirIndexDB:
-    """Wrapper around the dirindex SQLite v2 database."""
+    """Wrapper around the versioned dirindex SQLite database."""
 
-    def __init__(self, db_path: str, *, read_only: bool = False) -> None:
+    def __init__(
+        self,
+        db_path: str,
+        *,
+        read_only: bool = False,
+        verbose: int = 0,
+        progress: bool = False,
+        quiet: bool = False,
+    ) -> None:
         self.db_path = db_path
         self.read_only = read_only
 
@@ -83,72 +95,37 @@ class DirIndexDB:
                 os.makedirs(parent, exist_ok=True)
                 if os.path.basename(db_path) == DB_FILENAME:
                     ensure_cachedir_tag(parent)
+            if db_path != ":memory:" and os.path.exists(db_path):
+                migrate_database(
+                    db_path,
+                    verbose=verbose,
+                    show_progress=progress,
+                    quiet=quiet,
+                )
             self.conn = sqlite3.connect(db_path, timeout=60.0)
-            self._maybe_recreate_legacy_v1()
             self._configure_rw_and_init()
 
-    def _detect_existing_schema(self) -> Tuple[Optional[int], bool]:
-        tables = {
-            r[0]
-            for r in self.conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='table'"
-            ).fetchall()
-        }
-        has_dirs = "dirs" in tables
-        ver: Optional[int] = None
-        if "meta" in tables:
-            row = self.conn.execute(
-                "SELECT value FROM meta WHERE key = 'schema_version'"
-            ).fetchone()
-            if row is not None:
-                try:
-                    ver = int(row[0])
-                except ValueError:
-                    ver = 0
-        elif "entries" in tables and not has_dirs:
-            ver = 1
-        return ver, has_dirs
-
     def _check_ro_schema(self) -> None:
-        ver, has_dirs = self._detect_existing_schema()
-        if not has_dirs or (ver is not None and ver < SCHEMA_VERSION):
+        ver = detect_schema_version(self.conn)
+        if ver is not None and ver > SCHEMA_VERSION:
+            self.conn.close()
+            raise UnsupportedSchemaError(
+                f"Database {self.db_path} uses newer schema v{ver}; "
+                f"this dirindex supports up to v{SCHEMA_VERSION}. Please upgrade dirindex.",
+                db_version=ver,
+            )
+        if ver is None or ver < SCHEMA_VERSION:
             self.conn.close()
             raise LegacySchemaError(
-                f"Database {self.db_path} uses legacy schema v{ver or 1}; "
-                f"run 'dirindex update' to rebuild in compact v{SCHEMA_VERSION} format."
+                f"Database {self.db_path} uses schema v{ver or 1} (current: v{SCHEMA_VERSION}); "
+                f"run 'dirindex update' to migrate.",
+                db_version=ver,
             )
-
-    def _maybe_recreate_legacy_v1(self) -> None:
-        ver, has_dirs = self._detect_existing_schema()
-        if ver is not None and ver < SCHEMA_VERSION and not has_dirs:
-            old_mode: Optional[int] = None
-            try:
-                old_mode = stat.S_IMODE(os.stat(self.db_path).st_mode)
-            except OSError:
-                pass
-            print(
-                f"dirindex: upgrading database {self.db_path} from schema v{ver} "
-                f"to compact v{SCHEMA_VERSION} (directory-block format); rebuilding index...",
-                file=sys.stderr,
-            )
-            self.conn.close()
-            for suffix in ("", "-wal", "-shm"):
-                p = self.db_path + suffix
-                try:
-                    if os.path.exists(p):
-                        os.unlink(p)
-                except OSError:
-                    pass
-            self.conn = sqlite3.connect(self.db_path, timeout=60.0)
-            if old_mode is not None:
-                try:
-                    os.chmod(self.db_path, old_mode)
-                except OSError:
-                    pass
 
     def _configure_rw_and_init(self) -> None:
         if self.conn.execute("PRAGMA page_count").fetchone()[0] == 0:
             self.conn.execute("PRAGMA page_size = 16384")
+            self.conn.execute("PRAGMA auto_vacuum = INCREMENTAL")
         self.conn.execute("PRAGMA foreign_keys = ON")
         self.conn.execute("PRAGMA temp_store = MEMORY")
         self.conn.execute("PRAGMA journal_mode = WAL")
@@ -175,6 +152,7 @@ class DirIndexDB:
                     ("dirindex_version", __version__),
                 ],
             )
+            self.conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             self.conn.commit()
 
     def close(self) -> None:
@@ -335,15 +313,34 @@ class DirIndexDB:
 
     def find_enclosing_root(self, path: str) -> Optional[RootInfo]:
         """Return the deepest indexed root that equals or encloses `path`."""
-        best: Optional[RootInfo] = None
-        for r in self.get_roots():
-            if path == r.path:
-                return r
-            prefix = "/" if r.path == "/" else r.path + "/"
+        rows = self.conn.execute(
+            "SELECT id, path, entry_id, last_scan_ns, last_duration_ms, prune_paths, one_file_system FROM roots"
+        ).fetchall()
+        best_row = None
+        for row in rows:
+            rpath = row[1]
+            if path == rpath:
+                best_row = row
+                break
+            prefix = "/" if rpath == "/" else rpath + "/"
             if path.startswith(prefix):
-                if best is None or len(r.path) > len(best.path):
-                    best = r
-        return best
+                if best_row is None or len(rpath) > len(best_row[1]):
+                    best_row = row
+        if best_row is None:
+            return None
+        try:
+            prunes = json.loads(best_row[5]) if best_row[5] else []
+        except json.JSONDecodeError:
+            prunes = []
+        return RootInfo(
+            id=best_row[0],
+            path=best_row[1],
+            entry_id=best_row[2],
+            last_scan_ns=best_row[3],
+            last_duration_ms=best_row[4],
+            prune_paths=prunes,
+            one_file_system=bool(best_row[6]),
+        )
 
     def delete_root(self, root_id: int) -> int:
         """Delete a root and all its directories (cleaning up dirs_fts)."""
@@ -567,10 +564,11 @@ class DirIndexDB:
         self.conn.execute("VACUUM")
 
     def finalize_for_readers(self) -> None:
-        """Checkpoint WAL and switch to DELETE journal mode so non-root readers need no -shm."""
+        """Checkpoint WAL, optimize planner stats, and switch to DELETE mode for non-root readers."""
         if self.read_only:
             return
         try:
+            self.conn.execute("PRAGMA optimize")
             self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
             self.conn.execute("PRAGMA journal_mode = DELETE")
         except sqlite3.Error:

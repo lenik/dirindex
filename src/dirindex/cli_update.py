@@ -14,7 +14,7 @@ import sys
 from typing import Callable, Iterator, Optional, Sequence, TextIO
 
 from .config import load_config
-from .db import DirIndexDB, resolve_db_path
+from .db import DirIndexDB, UnsupportedSchemaError, resolve_db_path
 from .formatters import format_count, format_size, normalize_path
 from .indexer import DirectoryIndexer
 from .progress import ProgressReporter
@@ -92,6 +92,7 @@ def auto_update_db(
     config_path: Optional[str] = None,
     prog: str = "dirindex",
     verbose: int = 0,
+    progress: bool = False,
     quiet: bool = False,
 ) -> bool:
     """Incrementally update `db_path` before a query (auto-update on access).
@@ -119,7 +120,16 @@ def auto_update_db(
 
     try:
         try:
-            db = DirIndexDB(db_path, read_only=False)
+            db = DirIndexDB(
+                db_path,
+                read_only=False,
+                verbose=verbose,
+                progress=progress,
+                quiet=quiet,
+            )
+        except UnsupportedSchemaError as exc:
+            print(f"{prog}: {exc}", file=sys.stderr)
+            return False
         except OSError as exc:
             if os.path.exists(db_path):
                 if not quiet:
@@ -202,6 +212,7 @@ def _run_update_for_db(
     verbose: int,
     quiet: bool,
     prog: str,
+    global_progress: bool = False,
     is_removable_db: bool = False,
 ) -> int:
     try:
@@ -216,7 +227,16 @@ def _run_update_for_db(
 
     try:
         try:
-            db = DirIndexDB(db_path, read_only=False)
+            db = DirIndexDB(
+                db_path,
+                read_only=False,
+                verbose=verbose,
+                progress=bool(ns.progress or global_progress),
+                quiet=quiet,
+            )
+        except UnsupportedSchemaError as exc:
+            print(f"{prog}: {exc}", file=sys.stderr)
+            return 1
         except OSError as exc:
             print(f"{prog}: cannot open database {db_path}: {exc}", file=sys.stderr)
             return 1
@@ -259,7 +279,7 @@ def _run_update_for_db(
             conf_removable = False if ns.no_exclude_removable else cfg.exclude_removable
 
             reporter = None
-            if ns.progress and not quiet:
+            if (ns.progress or global_progress) and not quiet:
                 reporter = ProgressReporter(sys.stderr, label=prog)
 
             indexer = DirectoryIndexer(
@@ -347,6 +367,7 @@ def cmd_update(
     global_conf: Optional[str] = None,
     global_verbose: int,
     global_quiet: bool,
+    global_progress: bool = False,
     print_version_fn: Callable[[TextIO], None],
     prog: str = "dirindex update",
     allow_setuid_delegate: bool = False,
@@ -418,6 +439,7 @@ def cmd_update(
             verbose=verbose,
             quiet=quiet,
             prog=prog,
+            global_progress=global_progress,
         )
 
     if not raw_targets and not ns.remove_root:
@@ -443,6 +465,7 @@ def cmd_update(
             verbose=verbose,
             quiet=quiet,
             prog=prog,
+            global_progress=global_progress,
         )
 
     # Group targets and remove_roots by their resolved DB path (local .dirindex for removable disks)
@@ -469,6 +492,7 @@ def cmd_update(
             verbose=verbose,
             quiet=quiet,
             prog=prog,
+            global_progress=global_progress,
             is_removable_db=is_rem,
         )
         if sub_rc != 0:

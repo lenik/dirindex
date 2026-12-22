@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import os
 import shutil
 import sqlite3
@@ -17,10 +19,18 @@ from dirindex.blob import (
     unpack_file_names,
     unpack_files_blob,
 )
-from dirindex.db import DirIndexDB, FTYPE_REG, FTYPE_SYMLINK, LegacySchemaError, SCHEMA_VERSION
+from dirindex.cli import main as cli_main
+from dirindex.db import (
+    DirIndexDB,
+    FTYPE_REG,
+    FTYPE_SYMLINK,
+    LegacySchemaError,
+    SCHEMA_VERSION,
+    UnsupportedSchemaError,
+)
 from dirindex.indexer import DirectoryIndexer
 from dirindex.locate import locate_entries
-from dirindex.migrate import migrate_v1_to_v2
+from dirindex.migrate import MigrationProgress, detect_schema_version, migrate_database, migrate_v1_to_v2
 
 
 class BlobAndSchemaV2Tests(unittest.TestCase):
@@ -215,6 +225,12 @@ class BlobAndSchemaV2Tests(unittest.TestCase):
         self.assertEqual(res["dirs"], 2)
         self.assertEqual(res["files"], 1)
 
+        # Complete migration from v2 -> current SCHEMA_VERSION (v3)
+        mres = migrate_database(v2_path, quiet=True)
+        self.assertTrue(mres["migrated"])
+        self.assertEqual(mres["from_version"], 2)
+        self.assertEqual(mres["to_version"], SCHEMA_VERSION)
+
         with DirIndexDB(v2_path, read_only=True) as db:
             e = db.get_entry_by_path("/demo/sub/hello.txt")
             self.assertIsNotNone(e)
@@ -222,6 +238,142 @@ class BlobAndSchemaV2Tests(unittest.TestCase):
             self.assertEqual(e.apparent_size, 1000)
             hits = [h.path for h in locate_entries(db, ["sub/hello.txt"])]
             self.assertEqual(hits, ["/demo/sub/hello.txt"])
+
+    def test_schema_v3_optimizations_index_user_version_and_auto_vacuum(self) -> None:
+        db_path = str(self.tmp / "v3_new.db")
+        with DirIndexDB(db_path, read_only=False) as db:
+            self.assertEqual(int(db.get_meta("schema_version") or "0"), 3)
+            self.assertEqual(db.conn.execute("PRAGMA user_version").fetchone()[0], 3)
+            self.assertEqual(db.conn.execute("PRAGMA auto_vacuum").fetchone()[0], 2)  # INCREMENTAL
+            indexes = {
+                r[0]
+                for r in db.conn.execute("SELECT name FROM sqlite_master WHERE type='index'").fetchall()
+            }
+            self.assertIn("idx_dirs_root_id", indexes)
+
+    def test_auto_migrate_v2_to_v3_on_cli_query_and_stderr_message(self) -> None:
+        # Build a genuine Schema v2 DB (without idx_dirs_root_id and user_version=0)
+        tree = self.tmp / "v2_tree"
+        (tree / "sub").mkdir(parents=True)
+        (tree / "sub" / "hello.txt").write_bytes(b"hello world" * 100)
+        db_path = str(self.tmp / "v2_legacy.db")
+
+        with DirIndexDB(db_path, read_only=False) as db:
+            DirectoryIndexer(db).index_path(str(tree))
+            db.conn.execute("DROP INDEX IF EXISTS idx_dirs_root_id")
+            db.conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', '2')")
+            db.conn.execute("PRAGMA user_version = 0")
+            db.conn.commit()
+            db.finalize_for_readers()
+
+        # Direct RO open raises LegacySchemaError
+        with self.assertRaises(LegacySchemaError):
+            DirIndexDB(db_path, read_only=True)
+
+        # CLI query auto-migrates v2 -> v3, shows "migrating..." on stderr, keeps stdout clean
+        out = io.StringIO()
+        err = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = cli_main(["dirindex", "-d", db_path, "du", "-s", str(tree)])
+        self.assertEqual(rc, 0, msg=err.getvalue())
+        self.assertIn("migrating database", err.getvalue())
+        self.assertIn("v2 to v3", err.getvalue())
+        self.assertIn(str(tree), out.getvalue())
+        self.assertNotIn("migrating", out.getvalue())
+
+        # Verify DB is now v3 with idx_dirs_root_id and preserved data
+        with DirIndexDB(db_path, read_only=True) as db:
+            self.assertEqual(detect_schema_version(db.conn), 3)
+            self.assertEqual(db.conn.execute("PRAGMA user_version").fetchone()[0], 3)
+            indexes = {
+                r[0]
+                for r in db.conn.execute("SELECT name FROM sqlite_master WHERE type='index'").fetchall()
+            }
+            self.assertIn("idx_dirs_root_id", indexes)
+            self.assertIsNotNone(db.get_entry_by_path(os.path.realpath(tree / "sub" / "hello.txt")))
+
+    def test_auto_migrate_v1_to_v3_in_place_verbose_and_tty_progress(self) -> None:
+        v1_path = str(self.tmp / "inplace_v1.db")
+        conn = sqlite3.connect(v1_path)
+        conn.executescript(
+            """
+            CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            INSERT INTO meta VALUES ('schema_version', '1');
+            CREATE TABLE roots (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                path TEXT NOT NULL UNIQUE,
+                entry_id INTEGER,
+                last_scan_ns INTEGER NOT NULL DEFAULT 0,
+                last_duration_ms INTEGER NOT NULL DEFAULT 0,
+                prune_paths TEXT NOT NULL DEFAULT '[]',
+                one_file_system INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE entries (
+                id INTEGER PRIMARY KEY, parent_id INTEGER, root_id INTEGER NOT NULL,
+                name TEXT NOT NULL, path TEXT NOT NULL UNIQUE, is_dir INTEGER NOT NULL,
+                ftype INTEGER NOT NULL, mode INTEGER NOT NULL, uid INTEGER NOT NULL,
+                gid INTEGER NOT NULL, dev INTEGER NOT NULL, ino INTEGER NOT NULL,
+                nlink INTEGER NOT NULL, size INTEGER NOT NULL, apparent_size INTEGER NOT NULL,
+                mtime_ns INTEGER NOT NULL, ctime_ns INTEGER NOT NULL,
+                total_size INTEGER NOT NULL, total_apparent_size INTEGER NOT NULL,
+                file_count INTEGER NOT NULL, dir_count INTEGER NOT NULL,
+                deep_mtime_ns INTEGER NOT NULL
+            );
+            INSERT INTO roots VALUES (1, '/demo', 1, 100, 10, '[]', 0);
+            INSERT INTO entries VALUES (1, NULL, 1, 'demo', '/demo', 1, 1, 16877, 1000, 1000, 1, 10, 2, 4096, 4096, 1000, 1000, 8192, 5096, 1, 1, 2000);
+            INSERT INTO entries VALUES (2, 1, 1, 'sub', '/demo/sub', 1, 1, 16877, 1000, 1000, 1, 11, 2, 4096, 4096, 1000, 1000, 4096, 1000, 1, 0, 2000);
+            INSERT INTO entries VALUES (3, 2, 1, 'hello.txt', '/demo/sub/hello.txt', 0, 0, 33188, 1000, 1000, 1, 12, 1, 4096, 1000, 2000, 2000, 4096, 1000, 0, 0, 2000);
+            """
+        )
+        conn.commit()
+        conn.close()
+
+        class _FakeTTY(io.StringIO):
+            encoding = "utf-8"
+
+            def isatty(self) -> bool:
+                return True
+
+        tty_err = _FakeTTY()
+        res = migrate_database(v1_path, verbose=1, show_progress=True, stream=tty_err)
+        self.assertTrue(res["migrated"])
+        self.assertEqual(res["from_version"], 1)
+        self.assertEqual(res["to_version"], SCHEMA_VERSION)
+        err_text = tty_err.getvalue()
+        self.assertIn("migrating database", err_text)
+        self.assertIn("v1 -> v2", err_text)
+        self.assertIn("v2 -> v3", err_text)
+        self.assertIn("\r\033[K", err_text)  # TTY spinner / live line animation
+
+        # Data must be preserved end-to-end
+        with DirIndexDB(v1_path, read_only=True) as db:
+            hits = [h.path for h in locate_entries(db, ["hello.txt"])]
+            self.assertEqual(hits, ["/demo/sub/hello.txt"])
+
+    def test_unsupported_future_schema_version_rejected(self) -> None:
+        future_path = str(self.tmp / "future.db")
+        conn = sqlite3.connect(future_path)
+        conn.executescript(
+            """
+            CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            INSERT INTO meta VALUES ('schema_version', '999');
+            PRAGMA user_version = 999;
+            """
+        )
+        conn.commit()
+        conn.close()
+
+        with self.assertRaises(UnsupportedSchemaError):
+            DirIndexDB(future_path, read_only=True)
+        with self.assertRaises(UnsupportedSchemaError):
+            DirIndexDB(future_path, read_only=False)
+
+        out = io.StringIO()
+        err = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = cli_main(["dirindex", "-d", future_path, "info"])
+        self.assertEqual(rc, 1)
+        self.assertIn("newer schema v999", err.getvalue())
 
     def test_readonly_open_on_wal_db_in_nonwritable_dir_and_finalize_for_readers(self) -> None:
         ro_dir = self.tmp / "ro_dir"
