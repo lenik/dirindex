@@ -44,9 +44,11 @@ from .formatters import join_child_path
 from .indexer_ops import (
     IndexStats,
     _Agg,
+    _clamp_i64,
+    _dir_stat_fields,
+    _file_record_from_stat,
     _has_surrogates,
     _safe_display_path,
-    _stat_disk_size,
 )
 from .parallel_inc import update_existing_root_concurrent
 
@@ -88,9 +90,10 @@ def _scan_new_dir_tree(
         return -1, _Agg(0, 0, 0, 0, 0)
 
     dir_id = id_gen.next_id()
-    own_size = _stat_disk_size(st)
-    own_app = int(st.st_size)
-    own_mtime = st.st_mtime_ns
+    (
+        own_mode, own_uid, own_gid, own_dev, own_ino, own_nlink,
+        own_size, own_app, own_mtime, own_ctime,
+    ) = _dir_stat_fields(st)
 
     batch.stats_added += 1
     batch.stats_dirs_scanned += 1
@@ -112,8 +115,8 @@ def _scan_new_dir_tree(
         batch.warnings.append(f"{dir_path}: {exc}")
         row = (
             dir_id, parent_id, root_id, name,
-            st.st_mode, st.st_uid, st.st_gid, st.st_dev, st.st_ino, st.st_nlink,
-            own_size, own_app, own_mtime, st.st_ctime_ns,
+            own_mode, own_uid, own_gid, own_dev, own_ino, own_nlink,
+            own_size, own_app, own_mtime, own_ctime,
             own_size, own_app, 0, 0, own_mtime,
             0, 0, 0, 0, None,
         )
@@ -177,16 +180,11 @@ def _scan_new_dir_tree(
                 if cagg.deep_mtime_ns > deep_mtime:
                     deep_mtime = cagg.deep_mtime_ns
             else:
-                csize = _stat_disk_size(cst)
-                capp = int(cst.st_size)
-                cmtime = cst.st_mtime_ns
-                file_records.append(
-                    FileRecord(
-                        cname, mode_to_ftype(cst.st_mode), cst.st_mode,
-                        cst.st_uid, cst.st_gid, cst.st_dev, cst.st_ino,
-                        cst.st_nlink, csize, capp, cmtime, cst.st_ctime_ns,
-                    )
-                )
+                rec = _file_record_from_stat(cname, cst)
+                file_records.append(rec)
+                csize = rec.size
+                capp = rec.apparent_size
+                cmtime = rec.mtime_ns
                 batch.stats_added += 1
                 df_size += csize
                 df_app += capp
@@ -204,7 +202,7 @@ def _scan_new_dir_tree(
     if file_records:
         try:
             files_blob = pack_files_blob(
-                st.st_uid, st.st_gid, st.st_dev, own_mtime, file_records
+                own_uid, own_gid, own_dev, own_mtime, file_records
             )
             file_names = [r.name for r in file_records]
         except (UnicodeError, ValueError) as exc:
@@ -226,15 +224,25 @@ def _scan_new_dir_tree(
                         f"{_safe_display_path(join_child_path(dir_path, rec.name))}: {exc} (skipped)"
                     )
             files_blob = pack_files_blob(
-                st.st_uid, st.st_gid, st.st_dev, own_mtime, clean_records
+                own_uid, own_gid, own_dev, own_mtime, clean_records
             )
             file_names = [r.name for r in clean_records]
+
+    total_size = _clamp_i64(total_size)
+    total_app = _clamp_i64(total_app)
+    file_count = _clamp_i64(file_count)
+    dir_count = _clamp_i64(dir_count)
+    deep_mtime = _clamp_i64(deep_mtime)
+    df_size = _clamp_i64(df_size)
+    df_app = _clamp_i64(df_app)
+    df_cnt = _clamp_i64(df_cnt)
+    df_mtime = _clamp_i64(df_mtime)
 
     fts_txt = build_dir_fts_text_from_names(dir_path, file_names)
     row = (
         dir_id, parent_id, root_id, name,
-        st.st_mode, st.st_uid, st.st_gid, st.st_dev, st.st_ino, st.st_nlink,
-        own_size, own_app, own_mtime, st.st_ctime_ns,
+        own_mode, own_uid, own_gid, own_dev, own_ino, own_nlink,
+        own_size, own_app, own_mtime, own_ctime,
         total_size, total_app, file_count, dir_count, deep_mtime,
         df_size, df_app, df_cnt, df_mtime, files_blob,
     )

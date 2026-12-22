@@ -38,9 +38,11 @@ from .formatters import join_child_path
 from .indexer_ops import (
     IndexStats,
     _Agg,
+    _clamp_i64,
+    _dir_stat_fields,
+    _file_record_from_stat,
     _has_surrogates,
     _safe_display_path,
-    _stat_disk_size,
 )
 
 
@@ -71,20 +73,20 @@ def _scan_incremental_subtree_worker(
         return False
 
     dir_id = existing_row[0]
-    own_size = _stat_disk_size(st)
-    own_app = int(st.st_size)
-    own_mtime = st.st_mtime_ns
-    own_ctime = st.st_ctime_ns
+    (
+        own_mode, own_uid, own_gid, own_dev, own_ino, own_nlink,
+        own_size, own_app, own_mtime, own_ctime,
+    ) = _dir_stat_fields(st)
     batch.last_path = dir_path
 
     own_changed = (
         full_rescan
-        or st.st_mode != existing_row[3]
-        or st.st_uid != existing_row[4]
-        or st.st_gid != existing_row[5]
-        or st.st_dev != existing_row[6]
-        or st.st_ino != existing_row[7]
-        or st.st_nlink != existing_row[8]
+        or own_mode != existing_row[3]
+        or own_uid != existing_row[4]
+        or own_gid != existing_row[5]
+        or own_dev != existing_row[6]
+        or own_ino != existing_row[7]
+        or own_nlink != existing_row[8]
         or own_size != existing_row[9]
         or own_app != existing_row[10]
         or own_mtime != existing_row[11]
@@ -251,13 +253,7 @@ def _scan_incremental_subtree_worker(
                     if sub_b.dir_rows or sub_b.warnings or sub_b.stats_added:
                         _emit_sub(sub_b)
             else:
-                new_files.append(
-                    FileRecord(
-                        cname, mode_to_ftype(cst.st_mode), cst.st_mode,
-                        cst.st_uid, cst.st_gid, cst.st_dev, cst.st_ino, cst.st_nlink,
-                        _stat_disk_size(cst), int(cst.st_size), cst.st_mtime_ns, cst.st_ctime_ns,
-                    )
-                )
+                new_files.append(_file_record_from_stat(cname, cst))
 
     removed_ids = [old_dir[0] for cname, old_dir in db_child_map.items() if cname not in seen_dirs]
     batch.dirty_ops.append(
@@ -298,6 +294,10 @@ def _apply_inc_batch(indexer: Any, stats: IndexStats, b: _IncBatch) -> None:
                     indexer._log_warn(f"FTS index error (dir {did}): {exc}")
 
     for op in b.dirty_ops:
+        (
+            _op_mode, op_uid, op_gid, op_dev, _op_ino, _op_nlink,
+            _op_size, _op_app, op_mtime, _op_ctime,
+        ) = _dir_stat_fields(op.st)
         if (
             op.changed_child_dir_ids
             and not op.own_changed
@@ -305,7 +305,7 @@ def _apply_inc_batch(indexer: Any, stats: IndexStats, b: _IncBatch) -> None:
             and not op.removed_child_dir_ids
         ):
             new_agg = indexer._recompute_dir_agg_sql(
-                op.dir_id, op.own_size, op.own_app, op.st.st_mtime_ns
+                op.dir_id, op.own_size, op.own_app, op_mtime
             )
             old_agg = _Agg(*op.existing_row[13:18])
             if new_agg.as_tuple() != old_agg.as_tuple():
@@ -347,22 +347,27 @@ def _apply_inc_batch(indexer: Any, stats: IndexStats, b: _IncBatch) -> None:
             if rec.mtime_ns > df_mtime:
                 df_mtime = rec.mtime_ns
 
+        df_size = _clamp_i64(df_size)
+        df_app = _clamp_i64(df_app)
+        df_cnt = _clamp_i64(df_cnt)
+        df_mtime = _clamp_i64(df_mtime)
+
         for cname in old_files:
             if cname not in seen_files:
                 stats.deleted += 1
                 files_changed = file_names_changed = True
 
         seed_changed = (
-            op.st.st_uid != op.existing_row[4]
-            or op.st.st_gid != op.existing_row[5]
-            or op.st.st_dev != op.existing_row[6]
-            or op.st.st_mtime_ns != op.existing_row[11]
+            op_uid != op.existing_row[4]
+            or op_gid != op.existing_row[5]
+            or op_dev != op.existing_row[6]
+            or op_mtime != op.existing_row[11]
         )
         need_repack = files_changed or (seed_changed and bool(op.new_files))
         new_blob = old_blob
         if need_repack:
             new_blob = pack_files_blob(
-                op.st.st_uid, op.st.st_gid, op.st.st_dev, op.st.st_mtime_ns, op.new_files
+                op_uid, op_gid, op_dev, op_mtime, op.new_files
             )
             indexer.conn.execute(
                 "UPDATE dirs SET direct_file_size=?, direct_file_apparent=?, "
@@ -371,7 +376,7 @@ def _apply_inc_batch(indexer: Any, stats: IndexStats, b: _IncBatch) -> None:
             )
 
         new_agg = indexer._recompute_dir_agg_sql(
-            op.dir_id, op.own_size, op.own_app, op.st.st_mtime_ns
+            op.dir_id, op.own_size, op.own_app, op_mtime
         )
         old_agg = _Agg(*op.existing_row[13:18])
         if op.own_changed or new_agg.as_tuple() != old_agg.as_tuple() or need_repack:

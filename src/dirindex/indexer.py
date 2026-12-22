@@ -23,9 +23,11 @@ from .indexer_ops import (
     IndexStats,
     IndexerSqlMixin,
     _Agg,
+    _clamp_i64,
+    _dir_stat_fields,
+    _file_record_from_stat,
     _has_surrogates,
     _safe_display_path,
-    _stat_disk_size,
 )
 from .parallel import index_new_root_batched, update_existing_root_concurrent
 
@@ -325,10 +327,10 @@ class DirectoryIndexer(IndexerSqlMixin):
         stats: IndexStats,
     ) -> Tuple[_Agg, bool]:
         dir_id = existing_row[0]
-        own_size = _stat_disk_size(st)
-        own_app = int(st.st_size)
-        own_mtime = st.st_mtime_ns
-        own_ctime = st.st_ctime_ns
+        (
+            own_mode, own_uid, own_gid, own_dev, own_ino, own_nlink,
+            own_size, own_app, own_mtime, own_ctime,
+        ) = _dir_stat_fields(st)
         if self.progress is not None:
             self.progress.tick(stats, dir_path)
 
@@ -342,12 +344,12 @@ class DirectoryIndexer(IndexerSqlMixin):
 
         own_changed = (
             self.full_rescan
-            or st.st_mode != existing_row[3]
-            or st.st_uid != existing_row[4]
-            or st.st_gid != existing_row[5]
-            or st.st_dev != existing_row[6]
-            or st.st_ino != existing_row[7]
-            or st.st_nlink != existing_row[8]
+            or own_mode != existing_row[3]
+            or own_uid != existing_row[4]
+            or own_gid != existing_row[5]
+            or own_dev != existing_row[6]
+            or own_ino != existing_row[7]
+            or own_nlink != existing_row[8]
             or own_size != existing_row[9]
             or own_app != existing_row[10]
             or own_mtime != existing_row[11]
@@ -409,14 +411,7 @@ class DirectoryIndexer(IndexerSqlMixin):
                             file_count = ?, dir_count = ?, deep_mtime_ns = ?
                         WHERE id = ?
                         """,
-                        (
-                            new_agg.total_size,
-                            new_agg.total_apparent_size,
-                            new_agg.file_count,
-                            new_agg.dir_count,
-                            new_agg.deep_mtime_ns,
-                            dir_id,
-                        ),
+                        (*new_agg.as_tuple(), dir_id),
                     )
                     return new_agg, True
                 return old_agg, False
@@ -528,14 +523,11 @@ class DirectoryIndexer(IndexerSqlMixin):
                         stats.deleted += self.db.delete_subtree(db_child_dirs.pop(cname)[0])
                         any_child_changed = True
 
-                    csize = _stat_disk_size(cst)
-                    capp = int(cst.st_size)
-                    cmtime = cst.st_mtime_ns
-                    rec = FileRecord(
-                        cname, mode_to_ftype(cst.st_mode), cst.st_mode, cst.st_uid, cst.st_gid,
-                        cst.st_dev, cst.st_ino, cst.st_nlink, csize, capp, cmtime, cst.st_ctime_ns,
-                    )
+                    rec = _file_record_from_stat(cname, cst)
                     new_file_records.append(rec)
+                    csize = rec.size
+                    capp = rec.apparent_size
+                    cmtime = rec.mtime_ns
 
                     old_f = old_files.get(cname)
                     if old_f is None:
@@ -575,14 +567,20 @@ class DirectoryIndexer(IndexerSqlMixin):
                 file_names_changed = True
                 any_child_changed = True
 
-        new_agg = _Agg(total_size, total_app, file_count, dir_count, deep_mtime)
+        new_agg = _Agg(
+            _clamp_i64(total_size),
+            _clamp_i64(total_app),
+            _clamp_i64(file_count),
+            _clamp_i64(dir_count),
+            _clamp_i64(deep_mtime),
+        )
         agg_changed = new_agg.as_tuple() != old_agg.as_tuple()
 
         # Re-pack files_blob if files changed OR if the directory delta seed changed.
         seed_changed = (
-            st.st_uid != existing_row[4]
-            or st.st_gid != existing_row[5]
-            or st.st_dev != existing_row[6]
+            own_uid != existing_row[4]
+            or own_gid != existing_row[5]
+            or own_dev != existing_row[6]
             or own_mtime != existing_row[11]
         )
         need_repack = files_changed or (seed_changed and bool(new_file_records))
@@ -591,7 +589,7 @@ class DirectoryIndexer(IndexerSqlMixin):
             new_blob = old_files_blob
             if need_repack:
                 new_blob = pack_files_blob(
-                    st.st_uid, st.st_gid, st.st_dev, own_mtime, new_file_records
+                    own_uid, own_gid, own_dev, own_mtime, new_file_records
                 )
             self._update_dir_row(
                 dir_id,
@@ -599,7 +597,12 @@ class DirectoryIndexer(IndexerSqlMixin):
                 own_size,
                 own_app,
                 new_agg,
-                direct_stats=(df_size, df_app, df_cnt, df_mtime) if need_repack else None,
+                direct_stats=(
+                    _clamp_i64(df_size),
+                    _clamp_i64(df_app),
+                    _clamp_i64(df_cnt),
+                    _clamp_i64(df_mtime),
+                ) if need_repack else None,
                 files_blob_update=(need_repack, new_blob),
             )
             if file_names_changed:

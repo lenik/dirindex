@@ -233,6 +233,116 @@ class DbAndIndexerTests(unittest.TestCase):
 
             db.conn.execute("INSERT INTO dirs_fts(dirs_fts) VALUES('integrity-check')")
 
+    def test_int64_overflow_timestamps_and_incremental_update(self) -> None:
+        """Files/dirs with timestamps outside signed 64-bit ns (1677..2262) must not raise OverflowError."""
+        from dirindex.indexer_ops import SQLITE_INT64_MAX, SQLITE_INT64_MIN
+
+        far_future = self.tree / "far_future.txt"
+        far_future.write_text("future", encoding="utf-8")
+        far_past = self.tree / "far_past.txt"
+        far_past.write_text("past", encoding="utf-8")
+        future_dir = self.tree / "future_dir"
+        future_dir.mkdir()
+        (future_dir / "child.txt").write_text("ok", encoding="utf-8")
+
+        # 10**10 s = year 2286 (~1e19 ns > 2**63 - 1); -10**10 s = year 1653 (~-1e19 ns < -2**63)
+        try:
+            os.utime(far_future, (10_000_000_000, 10_000_000_000))
+            os.utime(far_past, (-10_000_000_000, -10_000_000_000))
+            os.utime(future_dir, (10_000_000_000, 10_000_000_000))
+        except (OSError, OverflowError):
+            self.skipTest("Filesystem does not support 64-bit timestamps outside 1677..2262")
+
+        with DirIndexDB(self.db_path) as db:
+            indexer = DirectoryIndexer(db)
+            st1 = indexer.index_path(str(self.tree))
+            self.assertEqual(st1.errors, 0)
+
+            root_entry = db.get_entry_by_path(os.path.realpath(self.tree))
+            assert root_entry is not None
+            self.assertEqual(root_entry.deep_mtime_ns, SQLITE_INT64_MAX)
+
+            ff_entry = db.get_entry_by_path(os.path.realpath(far_future))
+            assert ff_entry is not None
+            self.assertEqual(ff_entry.mtime_ns, SQLITE_INT64_MAX)
+
+            fp_entry = db.get_entry_by_path(os.path.realpath(far_past))
+            assert fp_entry is not None
+            self.assertEqual(fp_entry.mtime_ns, SQLITE_INT64_MIN)
+
+            fdir_entry = db.get_entry_by_path(os.path.realpath(future_dir))
+            assert fdir_entry is not None
+            self.assertEqual(fdir_entry.mtime_ns, SQLITE_INT64_MAX)
+
+            # Child file inside future_dir must decode with its real mtime (delta seed matches!)
+            child_entry = db.get_entry_by_path(os.path.realpath(future_dir / "child.txt"))
+            assert child_entry is not None
+            self.assertEqual(child_entry.mtime_ns, os.lstat(future_dir / "child.txt").st_mtime_ns)
+
+            # Incremental re-index must succeed with zero spurious updates
+            st2 = indexer.index_path(str(self.tree))
+            self.assertEqual(st2.errors, 0)
+            self.assertEqual(st2.added, 0)
+            self.assertEqual(st2.updated, 0)
+            self.assertEqual(st2.deleted, 0)
+
+    def test_int64_overflow_helpers_and_unsigned_ino(self) -> None:
+        """Unsigned 64-bit st_ino/st_dev and extreme sizes/timestamps map safely into SQLite int64."""
+        from types import SimpleNamespace
+        from dirindex.indexer_ops import (
+            SQLITE_INT64_MAX,
+            SQLITE_INT64_MIN,
+            _clamp_i64,
+            _dir_stat_fields,
+            _file_record_from_stat,
+            _to_i64_id,
+        )
+
+        self.assertEqual(_clamp_i64(SQLITE_INT64_MAX + 999), SQLITE_INT64_MAX)
+        self.assertEqual(_clamp_i64(SQLITE_INT64_MIN - 999), SQLITE_INT64_MIN)
+        self.assertEqual(_clamp_i64(42), 42)
+
+        # Unsigned 64-bit inodes with bit 63 set map bijectively without collision
+        ino_a = (1 << 63) + 1
+        ino_b = (1 << 63) + 2
+        ino_max = (1 << 64) - 1
+        mapped_a = _to_i64_id(ino_a)
+        mapped_b = _to_i64_id(ino_b)
+        mapped_max = _to_i64_id(ino_max)
+        for m in (mapped_a, mapped_b, mapped_max):
+            self.assertGreaterEqual(m, SQLITE_INT64_MIN)
+            self.assertLessEqual(m, SQLITE_INT64_MAX)
+        self.assertEqual(len({mapped_a, mapped_b, mapped_max}), 3)
+
+        fake_st = SimpleNamespace(
+            st_mode=0o100644,
+            st_uid=1000,
+            st_gid=1000,
+            st_dev=(1 << 64) - 7,
+            st_ino=(1 << 63) + 12345,
+            st_nlink=1,
+            st_blocks=1 << 60,
+            st_size=(1 << 63) + 99,
+            st_mtime_ns=10**20,
+            st_ctime_ns=-(10**20),
+        )
+        fields = _dir_stat_fields(fake_st)  # type: ignore[arg-type]
+        for v in fields:
+            self.assertGreaterEqual(v, SQLITE_INT64_MIN)
+            self.assertLessEqual(v, SQLITE_INT64_MAX)
+        self.assertEqual(fields[6], SQLITE_INT64_MAX)
+        self.assertEqual(fields[7], SQLITE_INT64_MAX)
+        self.assertEqual(fields[8], SQLITE_INT64_MAX)
+        self.assertEqual(fields[9], SQLITE_INT64_MIN)
+
+        rec = _file_record_from_stat("huge.bin", fake_st)  # type: ignore[arg-type]
+        self.assertEqual(rec.ino, _to_i64_id((1 << 63) + 12345))
+        self.assertEqual(rec.dev, _to_i64_id((1 << 64) - 7))
+        self.assertEqual(rec.size, SQLITE_INT64_MAX)
+        self.assertEqual(rec.apparent_size, SQLITE_INT64_MAX)
+        self.assertEqual(rec.mtime_ns, SQLITE_INT64_MAX)
+        self.assertEqual(rec.ctime_ns, SQLITE_INT64_MIN)
+
 
 if __name__ == "__main__":
     unittest.main()

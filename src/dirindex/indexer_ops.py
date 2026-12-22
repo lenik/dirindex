@@ -54,6 +54,29 @@ class IndexStats:
     duration_ms: int = 0
 
 
+SQLITE_INT64_MIN = -(1 << 63)
+SQLITE_INT64_MAX = (1 << 63) - 1
+
+
+def _clamp_i64(value: int) -> int:
+    """Clamp an integer to SQLite's signed 64-bit INTEGER range."""
+    if value > SQLITE_INT64_MAX:
+        return SQLITE_INT64_MAX
+    if value < SQLITE_INT64_MIN:
+        return SQLITE_INT64_MIN
+    return value
+
+
+def _to_i64_id(value: int) -> int:
+    """Bijectively map an unsigned 64-bit identifier (st_ino, st_dev) into SQLite signed int64."""
+    if SQLITE_INT64_MIN <= value <= SQLITE_INT64_MAX:
+        return value
+    value &= 0xFFFFFFFFFFFFFFFF
+    if value >= (1 << 63):
+        return value - (1 << 64)
+    return value
+
+
 @dataclass
 class _Agg:
     total_size: int
@@ -64,19 +87,57 @@ class _Agg:
 
     def as_tuple(self) -> Tuple[int, int, int, int, int]:
         return (
-            self.total_size,
-            self.total_apparent_size,
-            self.file_count,
-            self.dir_count,
-            self.deep_mtime_ns,
+            _clamp_i64(self.total_size),
+            _clamp_i64(self.total_apparent_size),
+            _clamp_i64(self.file_count),
+            _clamp_i64(self.dir_count),
+            _clamp_i64(self.deep_mtime_ns),
         )
 
 
 def _stat_disk_size(st: os.stat_result) -> int:
     blocks = getattr(st, "st_blocks", None)
     if blocks is not None:
-        return int(blocks) * 512
-    return int(st.st_size)
+        return _clamp_i64(int(blocks) * 512)
+    return _clamp_i64(int(st.st_size))
+
+
+def _dir_stat_fields(
+    st: os.stat_result,
+) -> Tuple[int, int, int, int, int, int, int, int, int, int]:
+    """Extract SQLite-int64-safe directory stat columns:
+    (mode, uid, gid, dev, ino, nlink, size, apparent_size, mtime_ns, ctime_ns).
+    """
+    return (
+        _clamp_i64(st.st_mode),
+        _clamp_i64(st.st_uid),
+        _clamp_i64(st.st_gid),
+        _to_i64_id(st.st_dev),
+        _to_i64_id(st.st_ino),
+        _clamp_i64(st.st_nlink),
+        _stat_disk_size(st),
+        _clamp_i64(int(st.st_size)),
+        _clamp_i64(st.st_mtime_ns),
+        _clamp_i64(st.st_ctime_ns),
+    )
+
+
+def _file_record_from_stat(name: str, st: os.stat_result) -> FileRecord:
+    """Build a SQLite-int64-safe FileRecord from an os.stat_result."""
+    return FileRecord(
+        name=name,
+        ftype=mode_to_ftype(st.st_mode),
+        mode=_clamp_i64(st.st_mode),
+        uid=_clamp_i64(st.st_uid),
+        gid=_clamp_i64(st.st_gid),
+        dev=_to_i64_id(st.st_dev),
+        ino=_to_i64_id(st.st_ino),
+        nlink=_clamp_i64(st.st_nlink),
+        size=_stat_disk_size(st),
+        apparent_size=_clamp_i64(int(st.st_size)),
+        mtime_ns=_clamp_i64(st.st_mtime_ns),
+        ctime_ns=_clamp_i64(st.st_ctime_ns),
+    )
 
 
 class IndexerSqlMixin:
@@ -112,14 +173,7 @@ class IndexerSqlMixin:
                     file_count = ?, dir_count = ?, deep_mtime_ns = ?
                 WHERE id = ?
                 """,
-                (
-                    agg.total_size,
-                    agg.total_apparent_size,
-                    agg.file_count,
-                    agg.dir_count,
-                    agg.deep_mtime_ns,
-                    cur_id,
-                ),
+                (*agg.as_tuple(), cur_id),
             )
             cur_id = next_parent
 
@@ -173,8 +227,10 @@ class IndexerSqlMixin:
 
         def _insert_placeholder_dir(parent_id: Optional[int], dpath: str, st: os.stat_result) -> int:
             dname = "/" if dpath == "/" else os.path.basename(dpath)
-            own_size = _stat_disk_size(st)
-            own_app = int(st.st_size)
+            (
+                own_mode, own_uid, own_gid, own_dev, own_ino, own_nlink,
+                own_size, own_app, _own_mtime, _own_ctime,
+            ) = _dir_stat_fields(st)
             cur_e = self.conn.execute(
                 """
                 INSERT INTO dirs (
@@ -188,7 +244,7 @@ class IndexerSqlMixin:
                 """,
                 (
                     parent_id, new_root_id, dname,
-                    st.st_mode, st.st_uid, st.st_gid, st.st_dev, st.st_ino, st.st_nlink,
+                    own_mode, own_uid, own_gid, own_dev, own_ino, own_nlink,
                     own_size, own_app, own_size, own_app,
                 ),
             )
@@ -290,11 +346,11 @@ class IndexerSqlMixin:
             (dir_id,),
         ).fetchone()
         return _Agg(
-            total_size=own_size + df_size + sub[0],
-            total_apparent_size=own_app + df_app + sub[1],
-            file_count=df_cnt + sub[2],
-            dir_count=sub[3],
-            deep_mtime_ns=max(own_mtime, df_mtime, sub[4]),
+            total_size=_clamp_i64(own_size + df_size + sub[0]),
+            total_apparent_size=_clamp_i64(own_app + df_app + sub[1]),
+            file_count=_clamp_i64(df_cnt + sub[2]),
+            dir_count=_clamp_i64(sub[3]),
+            deep_mtime_ns=_clamp_i64(max(own_mtime, df_mtime, sub[4])),
         )
 
     def _insert_dir_row(
@@ -309,6 +365,10 @@ class IndexerSqlMixin:
         apparent_size: int,
         agg: _Agg,
     ) -> int:
+        (
+            own_mode, own_uid, own_gid, own_dev, own_ino, own_nlink,
+            _own_size, _own_app, own_mtime, own_ctime,
+        ) = _dir_stat_fields(st)
         cur = self.conn.execute(
             """
             INSERT INTO dirs (
@@ -322,10 +382,9 @@ class IndexerSqlMixin:
             """,
             (
                 parent_id, root_id, name,
-                st.st_mode, st.st_uid, st.st_gid, st.st_dev, st.st_ino, st.st_nlink,
-                size, apparent_size, st.st_mtime_ns, st.st_ctime_ns,
-                agg.total_size, agg.total_apparent_size, agg.file_count,
-                agg.dir_count, agg.deep_mtime_ns,
+                own_mode, own_uid, own_gid, own_dev, own_ino, own_nlink,
+                _clamp_i64(size), _clamp_i64(apparent_size), own_mtime, own_ctime,
+                *agg.as_tuple(),
             ),
         )
         return int(cur.lastrowid)
@@ -342,13 +401,17 @@ class IndexerSqlMixin:
         files_blob_update: Tuple[bool, Optional[bytes]] = (False, None),
     ) -> None:
         update_blob, new_blob = files_blob_update
+        (
+            own_mode, own_uid, own_gid, own_dev, own_ino, own_nlink,
+            _own_size, _own_app, own_mtime, own_ctime,
+        ) = _dir_stat_fields(st)
         common = (
-            st.st_mode, st.st_uid, st.st_gid, st.st_dev, st.st_ino, st.st_nlink,
-            size, apparent_size, st.st_mtime_ns, st.st_ctime_ns,
-            agg.total_size, agg.total_apparent_size, agg.file_count,
-            agg.dir_count, agg.deep_mtime_ns,
+            own_mode, own_uid, own_gid, own_dev, own_ino, own_nlink,
+            _clamp_i64(size), _clamp_i64(apparent_size), own_mtime, own_ctime,
+            *agg.as_tuple(),
         )
         if direct_stats is not None and update_blob:
+            clamped_direct = tuple(_clamp_i64(x) for x in direct_stats)
             self.conn.execute(
                 """
                 UPDATE dirs
@@ -361,7 +424,7 @@ class IndexerSqlMixin:
                     files_blob = ?
                 WHERE id = ?
                 """,
-                common + (*direct_stats, new_blob, dir_id),
+                common + (*clamped_direct, new_blob, dir_id),
             )
         else:
             self.conn.execute(
@@ -388,9 +451,10 @@ class IndexerSqlMixin:
         prunes: Set[str],
         stats: IndexStats,
     ) -> Tuple[int, _Agg]:
-        own_size = _stat_disk_size(st)
-        own_app = int(st.st_size)
-        own_mtime = st.st_mtime_ns
+        (
+            _own_mode, own_uid, own_gid, own_dev, _own_ino, _own_nlink,
+            own_size, own_app, own_mtime, _own_ctime,
+        ) = _dir_stat_fields(st)
 
         placeholder = _Agg(own_size, own_app, 0, 0, own_mtime)
         dir_id = self._insert_dir_row(
@@ -470,26 +534,11 @@ class IndexerSqlMixin:
                     if cagg.deep_mtime_ns > deep_mtime:
                         deep_mtime = cagg.deep_mtime_ns
                 else:
-                    csize = _stat_disk_size(cst)
-                    capp = int(cst.st_size)
-                    cmtime = cst.st_mtime_ns
-                    cftype = mode_to_ftype(cst.st_mode)
-                    file_records.append(
-                        FileRecord(
-                            name=cname,
-                            ftype=cftype,
-                            mode=cst.st_mode,
-                            uid=cst.st_uid,
-                            gid=cst.st_gid,
-                            dev=cst.st_dev,
-                            ino=cst.st_ino,
-                            nlink=cst.st_nlink,
-                            size=csize,
-                            apparent_size=capp,
-                            mtime_ns=cmtime,
-                            ctime_ns=cst.st_ctime_ns,
-                        )
-                    )
+                    rec = _file_record_from_stat(cname, cst)
+                    file_records.append(rec)
+                    csize = rec.size
+                    capp = rec.apparent_size
+                    cmtime = rec.mtime_ns
                     stats.added += 1
                     df_size += csize
                     df_app += capp
@@ -506,7 +555,7 @@ class IndexerSqlMixin:
         if file_records:
             try:
                 files_blob = pack_files_blob(
-                    st.st_uid, st.st_gid, st.st_dev, own_mtime, file_records
+                    own_uid, own_gid, own_dev, own_mtime, file_records
                 )
             except (UnicodeError, ValueError) as exc:
                 # Filter out any offending file record individually and continue
@@ -528,10 +577,16 @@ class IndexerSqlMixin:
                             f"{_safe_display_path(join_child_path(dir_path, rec.name))}: {exc} (skipped)"
                         )
                 files_blob = pack_files_blob(
-                    st.st_uid, st.st_gid, st.st_dev, own_mtime, clean_records
+                    own_uid, own_gid, own_dev, own_mtime, clean_records
                 )
 
-        agg = _Agg(total_size, total_app, file_count, dir_count, deep_mtime)
+        agg = _Agg(
+            _clamp_i64(total_size),
+            _clamp_i64(total_app),
+            _clamp_i64(file_count),
+            _clamp_i64(dir_count),
+            _clamp_i64(deep_mtime),
+        )
         if agg.as_tuple() != placeholder.as_tuple() or files_blob is not None:
             self.conn.execute(
                 """
@@ -544,15 +599,11 @@ class IndexerSqlMixin:
                 WHERE id = ?
                 """,
                 (
-                    agg.total_size,
-                    agg.total_apparent_size,
-                    agg.file_count,
-                    agg.dir_count,
-                    agg.deep_mtime_ns,
-                    df_size,
-                    df_app,
-                    df_cnt,
-                    df_mtime,
+                    *agg.as_tuple(),
+                    _clamp_i64(df_size),
+                    _clamp_i64(df_app),
+                    _clamp_i64(df_cnt),
+                    _clamp_i64(df_mtime),
                     files_blob,
                     dir_id,
                 ),
