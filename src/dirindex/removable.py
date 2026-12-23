@@ -9,12 +9,14 @@ import argparse
 import os
 import re
 import stat
-from typing import Dict, Optional, Set, Tuple
+import sys
+import time
+from typing import Dict, Optional, Sequence, Set, TextIO, Tuple
 
-from .config import _parse_bool, _unescape_mount_path
+from .config import LOCAL_META_DIR, _parse_bool, _unescape_mount_path, local_db_path
 from .formatters import normalize_path
 
-REMOVABLE_DB_FILENAME = ".dirindex"
+REMOVABLE_DB_FILENAME = LOCAL_META_DIR
 
 _USB_BUS_RE = re.compile(r"^usb\d+$")
 _FW_BUS_RE = re.compile(r"^fw\d+$")
@@ -165,27 +167,83 @@ def find_removable_mount(
 
 
 def removable_db_path(mount_point: str) -> str:
-    """Return the default local database path (`.dirindex`) for a removable disk."""
-    return os.path.join(mount_point, REMOVABLE_DB_FILENAME)
+    """Return the default local database path (`<mount_point>/.dirindex/dirindex.db`) for a removable disk."""
+    return local_db_path(mount_point)
+
+
+def is_path_within(path: str, root_dir: str) -> bool:
+    """Return True if `path` is equal to or inside `root_dir` (after canonical normalization)."""
+    norm_path = normalize_path(path)
+    norm_root = normalize_path(root_dir)
+    if norm_root == "/":
+        return norm_path.startswith("/")
+    return norm_path == norm_root or norm_path.startswith(norm_root + "/")
+
+
+def validate_paths_within_root(
+    paths: Sequence[str],
+    root_dir: Optional[str],
+    prog: str,
+    err: Optional[TextIO] = None,
+) -> bool:
+    """Validate that every path in `paths` lies within `root_dir`.
+
+    Prints an error message and returns False on the first offending path.
+    """
+    if not root_dir or not paths:
+        return True
+    err_stream = err or sys.stderr
+    norm_root = normalize_path(root_dir)
+    for raw in paths:
+        norm = normalize_path(raw)
+        if not is_path_within(norm, norm_root):
+            err_stream.write(
+                f"{prog}: path '{raw}' ({norm}) is not within root directory '{norm_root}'\n"
+            )
+            return False
+    return True
+
+
+def is_db_outdated(
+    db_path: str,
+    max_age_seconds: int,
+    *,
+    now: Optional[float] = None,
+) -> bool:
+    """Return True if `db_path` does not exist or its mtime is at least `max_age_seconds` old."""
+    try:
+        mtime = os.path.getmtime(db_path)
+    except OSError:
+        return True
+    if max_age_seconds <= 0:
+        return True
+    cur = time.time() if now is None else now
+    return (cur - mtime) >= max_age_seconds
 
 
 def resolve_auto_update(
     cli_auto: Optional[bool],
     *,
     is_removable: bool,
+    has_root_dir: bool = False,
+    db_outdated: bool = False,
 ) -> bool:
     """Determine whether auto-update on access is enabled.
 
     Precedence:
       1. Explicit CLI flag (--auto -> True, --noauto -> False)
       2. DIRINDEX_AUTO environment variable (1/yes/true/on vs 0/no/false/off)
-      3. Default: enabled on removable disks, disabled otherwise.
+      3. If --root-dir was specified: True when the DB is missing or outdated.
+      4. Default: enabled on removable disks, disabled otherwise.
     """
     if cli_auto is not None:
         return cli_auto
     env_val = os.environ.get("DIRINDEX_AUTO")
     if env_val is not None and env_val.strip() != "":
-        return _parse_bool(env_val, default=is_removable)
+        default = db_outdated if has_root_dir else is_removable
+        return _parse_bool(env_val, default=default)
+    if has_root_dir:
+        return db_outdated
     return is_removable
 
 

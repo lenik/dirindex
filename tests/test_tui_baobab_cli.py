@@ -128,15 +128,15 @@ class TuiBaobabAndCliTests(unittest.TestCase):
         cli_db = str(self.tmp / "cli.db")
         self.assertEqual(cli_main(["dirindex", "version"]), 0)
         self.assertEqual(cli_main(["dirindex", "--help"]), 0)
-        self.assertEqual(cli_main(["dirindex", "-q", "-d", cli_db, "update", str(self.tree)]), 0)
-        self.assertEqual(cli_main(["dirindex", "-d", cli_db, "locate", "-c", "clip.mp4"]), 0)
-        self.assertEqual(cli_main(["dirindex", "-d", cli_db, "du", "-sh", str(self.tree)]), 0)
-        self.assertEqual(cli_main(["dirindex", "-d", cli_db, "ncdu", "-n", str(self.tree)]), 0)
-        self.assertEqual(cli_main(["dirindex", "-d", cli_db, "gdu", "-n", str(self.tree)]), 0)
-        self.assertEqual(cli_main(["dirindex", "-d", cli_db, "info", "--json"]), 0)
+        self.assertEqual(cli_main(["dirindex", "-q", "-f", cli_db, "update", str(self.tree)]), 0)
+        self.assertEqual(cli_main(["dirindex", "-f", cli_db, "locate", "-c", "clip.mp4"]), 0)
+        self.assertEqual(cli_main(["dirindex", "-f", cli_db, "du", "-sh", str(self.tree)]), 0)
+        self.assertEqual(cli_main(["dirindex", "-f", cli_db, "ncdu", "-n", str(self.tree)]), 0)
+        self.assertEqual(cli_main(["dirindex", "-f", cli_db, "gdu", "-n", str(self.tree)]), 0)
+        self.assertEqual(cli_main(["dirindex", "-f", cli_db, "info", "--json"]), 0)
 
         # Verify locate / dirindex-locate and updatedb argv0 compatibility
-        self.assertEqual(cli_main(["dirindex-locate", "-d", cli_db, "-c", "clip.mp4"]), 0)
+        self.assertEqual(cli_main(["dirindex-locate", "-f", cli_db, "-c", "clip.mp4"]), 0)
         self.assertEqual(cli_main(["locate", "-d", cli_db, "-c", "app.py"]), 0)
         self.assertEqual(cli_main(["locate", "--version"]), 0)
         alt_db = str(self.tmp / "alt.db")
@@ -153,7 +153,7 @@ class TuiBaobabAndCliTests(unittest.TestCase):
 
         bin_db = str(self.tmp / "bin.db")
         proc = subprocess.run(
-            [str(binary), "-d", bin_db, str(self.tree)],
+            [str(binary), "-f", bin_db, str(self.tree)],
             capture_output=True,
             text=True,
             check=False,

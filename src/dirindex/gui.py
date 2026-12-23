@@ -15,7 +15,7 @@ from .db import DirIndexDB, Entry
 from .formatters import format_count, format_mtime_ns, format_size, normalize_path
 from .gui_canvas import create_chart_panel_class
 from .gui_progress import run_gui_prepare_db
-from .removable import add_auto_update_args
+from .removable import add_auto_update_args, validate_paths_within_root
 
 
 def _check_wx_and_display(err_stream: TextIO) -> Optional[Any]:
@@ -407,6 +407,7 @@ def cmd_gui(
     args: Sequence[str],
     *,
     global_db: Optional[str],
+    global_root_dir: Optional[str] = None,
     global_conf: Optional[str] = None,
     global_auto: Optional[bool] = None,
     global_verbose: int = 0,
@@ -420,7 +421,8 @@ def cmd_gui(
         description="wxWidgets graphical disk usage analyzer (Rings + Treemap) backed by dirindex DB.",
     )
     p.add_argument("dir", nargs="?", metavar="DIR", help="Directory to visualize")
-    p.add_argument("-d", "--db", "--database", dest="db", help="SQLite database path")
+    p.add_argument("-f", "--db-file", dest="db", metavar="PATH", help="SQLite database path")
+    p.add_argument("-d", "--root-dir", dest="root_dir", metavar="DIR", help="Root directory for index")
     add_auto_update_args(p)
     p.add_argument("-a", "--apparent-size", "--apparent", dest="apparent_size", action="store_true", help="Show apparent size by default")
     p.add_argument("--si", action="store_true", help="Use SI (base-10) size prefixes")
@@ -428,6 +430,10 @@ def cmd_gui(
     p.add_argument("-l", "--levels", type=int, default=4, help="Initial rings depth (2..6)")
     p.add_argument("--dark", action="store_true", help="Use dark chart theme")
     ns = p.parse_args(list(args))
+
+    eff_root_dir = ns.root_dir or global_root_dir
+    if ns.dir and not validate_paths_within_root([ns.dir], eff_root_dir, "dirindex gui"):
+        return 2
 
     wx = _check_wx_and_display(sys.stderr)
     if wx is None:
@@ -439,6 +445,7 @@ def cmd_gui(
         plan = plan_ro_db(
             ns.db or global_db,
             config_path=global_conf,
+            root_dir=eff_root_dir,
             target_paths=[ns.dir] if ns.dir else None,
             auto_update=eff_auto,
         )
@@ -460,6 +467,7 @@ def cmd_gui(
             ns.db or global_db,
             "dirindex gui",
             config_path=global_conf,
+            root_dir=eff_root_dir,
             target_paths=[ns.dir] if ns.dir else None,
             auto_update=eff_auto,
             verbose=global_verbose,

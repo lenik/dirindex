@@ -7,14 +7,19 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Set, TextIO, Tuple
 
 SYSTEM_CONF_PATH = "/etc/dirindex.conf"
-SYSTEM_DATADIR = "/var/lib/dirindex"
+SYSTEM_DATADIR = "/var/log/dirindex"
 DB_FILENAME = "dirindex.db"
+LOCAL_META_DIR = ".dirindex"
+CONF_FILENAME = "dirindex.conf"
+DEFAULT_OUTDATE = "1d"
+DEFAULT_OUTDATE_SECONDS = 86400
 
 CACHEDIR_TAG_HEADER = "Signature: 8a477f597d28d172789f06886806bc55"
 CACHEDIR_TAG_CONTENT = (
@@ -75,6 +80,62 @@ def _parse_bool(val: str, default: bool = False) -> bool:
     return default
 
 
+def local_db_path(root_dir: str) -> str:
+    """Return `<root_dir>/.dirindex/dirindex.db`."""
+    return os.path.join(root_dir, LOCAL_META_DIR, DB_FILENAME)
+
+
+def local_conf_path(root_dir: str) -> str:
+    """Return `<root_dir>/.dirindex/dirindex.conf`."""
+    return os.path.join(root_dir, LOCAL_META_DIR, CONF_FILENAME)
+
+
+_DURATION_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([a-zA-Z]*)\s*$")
+_DURATION_UNITS = {
+    "": 1,
+    "s": 1,
+    "sec": 1,
+    "secs": 1,
+    "second": 1,
+    "seconds": 1,
+    "m": 60,
+    "min": 60,
+    "mins": 60,
+    "minute": 60,
+    "minutes": 60,
+    "h": 3600,
+    "hr": 3600,
+    "hrs": 3600,
+    "hour": 3600,
+    "hours": 3600,
+    "d": 86400,
+    "day": 86400,
+    "days": 86400,
+    "w": 604800,
+    "wk": 604800,
+    "wks": 604800,
+    "week": 604800,
+    "weeks": 604800,
+}
+
+
+def parse_duration_seconds(val: str, default: int = DEFAULT_OUTDATE_SECONDS) -> int:
+    """Parse a human duration string (e.g. '1d', '12h', '30m', '3600') into seconds."""
+    if not val:
+        return default
+    m = _DURATION_RE.match(val)
+    if not m:
+        return default
+    num_s, unit_s = m.group(1), m.group(2).lower()
+    mult = _DURATION_UNITS.get(unit_s)
+    if mult is None:
+        return default
+    try:
+        return max(0, int(float(num_s) * mult))
+    except (ValueError, OverflowError):
+        return default
+
+
 def _parse_int(val: str, default: int = 0) -> int:
     try:
         return int(val.strip())
@@ -122,6 +183,8 @@ class DirIndexConfig:
     exclude_removable: bool = True
     world_readable: bool = True
     jobs: int = 0
+    outdate: str = DEFAULT_OUTDATE
+    outdate_seconds: int = DEFAULT_OUTDATE_SECONDS
 
     @property
     def db_path(self) -> str:
@@ -132,14 +195,20 @@ def resolve_config_path(
     explicit_conf: Optional[str] = None,
     *,
     system_only: bool = False,
+    root_dir: Optional[str] = None,
+    mount_point: Optional[str] = None,
 ) -> Optional[str]:
     """Choose which config file to load.
 
-    - In setuid / system_only mode: ONLY /etc/dirindex.conf.
-    - Explicit -c/--config or DIRINDEX_CONF env var.
-    - Running from build dir or as non-root: prefer ~/.config/dirindex/dirindex.conf,
-      falling back to /etc/dirindex.conf if user config does not exist.
-    - Installed root run: /etc/dirindex.conf.
+    Precedence:
+      - In setuid / system_only mode: ONLY /etc/dirindex.conf.
+      - Explicit -c/--config or DIRINDEX_CONF env var.
+      - <root_dir>/.dirindex/dirindex.conf (when root_dir is specified)
+      - <mount_point>/.dirindex/dirindex.conf (when on a removable mount point)
+      - /.dirindex/dirindex.conf (when neither root_dir nor mount_point is set)
+      - Running from build dir or as non-root: ~/.config/dirindex/dirindex.conf,
+        falling back to /etc/dirindex.conf.
+      - Installed root run: /etc/dirindex.conf, falling back to user config.
     """
     if system_only:
         return SYSTEM_CONF_PATH if os.path.isfile(SYSTEM_CONF_PATH) else None
@@ -150,6 +219,21 @@ def resolve_config_path(
     env_conf = os.environ.get("DIRINDEX_CONF")
     if env_conf:
         return os.path.abspath(os.path.expanduser(env_conf))
+
+    if root_dir:
+        rconf = local_conf_path(os.path.realpath(os.path.abspath(os.path.expanduser(root_dir))))
+        if os.path.isfile(rconf):
+            return rconf
+
+    if mount_point:
+        mconf = local_conf_path(os.path.realpath(os.path.abspath(os.path.expanduser(mount_point))))
+        if os.path.isfile(mconf):
+            return mconf
+
+    if not root_dir and not mount_point:
+        root_local = local_conf_path("/")
+        if os.path.isfile(root_local):
+            return root_local
 
     is_root = hasattr(os, "geteuid") and os.geteuid() == 0
     uconf = user_config_path()
@@ -172,6 +256,8 @@ def load_config(
     explicit_conf: Optional[str] = None,
     *,
     system_only: bool = False,
+    root_dir: Optional[str] = None,
+    mount_point: Optional[str] = None,
 ) -> DirIndexConfig:
     """Load effective DirIndexConfig."""
     is_root = hasattr(os, "geteuid") and os.geteuid() == 0
@@ -180,7 +266,12 @@ def load_config(
     default_dir = user_datadir() if use_user_defaults else SYSTEM_DATADIR
     default_roots = [str(Path.home())] if use_user_defaults else ["/"]
 
-    conf_path = resolve_config_path(explicit_conf, system_only=system_only)
+    conf_path = resolve_config_path(
+        explicit_conf,
+        system_only=system_only,
+        root_dir=root_dir,
+        mount_point=mount_point,
+    )
     raw = parse_conf_file(conf_path) if conf_path else {}
 
     # When a non-root/dev user falls back to /etc/dirindex.conf, inherit prune rules
@@ -219,6 +310,9 @@ def load_config(
         else list(DEFAULT_PRUNEFS)
     )
 
+    outdate_raw = raw.get("OUTDATE", DEFAULT_OUTDATE).strip() or DEFAULT_OUTDATE
+    outdate_seconds = parse_duration_seconds(outdate_raw, DEFAULT_OUTDATE_SECONDS)
+
     return DirIndexConfig(
         config_path=conf_path,
         datadir=datadir,
@@ -232,6 +326,8 @@ def load_config(
         exclude_removable=_parse_bool(raw.get("EXCLUDE_REMOVABLE", "yes"), True),
         world_readable=_parse_bool(raw.get("WORLD_READABLE", "yes"), True),
         jobs=max(0, _parse_int(raw.get("JOBS", "0"), 0)),
+        outdate=outdate_raw,
+        outdate_seconds=outdate_seconds,
     )
 
 
@@ -366,6 +462,9 @@ def render_user_config_template(datadir: Optional[str] = None, roots: Optional[S
         "\n"
         "# Max concurrent drive scanner workers (0 = auto, capped by RAM & CPU; 1 = sequential)\n"
         'JOBS="0"\n'
+        "\n"
+        "# Database age threshold for auto-update when --root-dir is specified (default: 1d)\n"
+        'OUTDATE="1d"\n'
     )
 
 
@@ -410,6 +509,8 @@ def run_config_cmd(
             "exclude_removable": cfg.exclude_removable,
             "world_readable": cfg.world_readable,
             "jobs": cfg.jobs,
+            "outdate": cfg.outdate,
+            "outdate_seconds": cfg.outdate_seconds,
         }
         stream.write(json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
         return 0
@@ -424,6 +525,7 @@ def run_config_cmd(
     stream.write(f"EXCLUDE_CACHES:     {'yes' if cfg.exclude_caches else 'no'}\n")
     stream.write(f"EXCLUDE_REMOVABLE:  {'yes' if cfg.exclude_removable else 'no'}\n")
     stream.write(f"JOBS:               {cfg.jobs if cfg.jobs > 0 else '0 (auto)'}\n")
+    stream.write(f"OUTDATE:            {cfg.outdate} ({cfg.outdate_seconds}s)\n")
     stream.write(f"PRUNENAMES:         {' '.join(cfg.prunenames) or '(none)'}\n")
     stream.write(f"PRUNEPATHS:         {' '.join(cfg.prunepaths) or '(none)'}\n")
     stream.write(f"PRUNEFS:            {len(cfg.prunefs)} types\n")

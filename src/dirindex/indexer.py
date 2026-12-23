@@ -109,13 +109,20 @@ class DirectoryIndexer(IndexerSqlMixin):
             if nxt == anc:
                 break
             anc = nxt
-        # Exclude the active database file and its SQLite/lock sidecars (e.g. <disk>/.dirindex)
+        # Exclude the active database file, its SQLite/lock sidecars, and any `.dirindex` metadata dir
         if getattr(self.db, "db_path", None) and self.db.db_path != ":memory:":
             db_real = normalize_path(self.db.db_path)
             for suffix in ("", "-wal", "-shm", "-journal", ".lock"):
                 p = db_real + suffix
                 if p != root_path:
                     prunes.add(p)
+            db_parent = os.path.dirname(db_real)
+            if (
+                os.path.basename(db_parent) == ".dirindex"
+                and db_parent != root_path
+                and not root_path.startswith(db_parent + "/")
+            ):
+                prunes.add(db_parent)
         return prunes
 
     def _is_excluded(self, name: str, full_path: str, prunes: Set[str]) -> bool:

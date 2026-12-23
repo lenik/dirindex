@@ -18,7 +18,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, TextIO, Tuple
 from .baobab_layout import compute_rings_layout
 from .db import DirIndexDB, Entry, FTYPE_SYMLINK
 from .formatters import format_count, format_size, normalize_path, parse_size_spec
-from .removable import add_auto_update_args
+from .removable import add_auto_update_args, validate_paths_within_root
 from .tui import TuiOptions, run_tui
 
 
@@ -416,6 +416,7 @@ def cmd_duc(
     args: Sequence[str],
     *,
     global_db: Optional[str],
+    global_root_dir: Optional[str] = None,
     global_conf: Optional[str] = None,
     global_auto: Optional[bool] = None,
     global_verbose: int = 0,
@@ -439,6 +440,7 @@ def cmd_duc(
         return cmd_duc(
             [rest[0], "--help"],
             global_db=global_db,
+            global_root_dir=global_root_dir,
             global_conf=global_conf,
             global_auto=global_auto,
             global_verbose=global_verbose,
@@ -451,7 +453,8 @@ def cmd_duc(
     if sub == "index":
         p = argparse.ArgumentParser(prog="dirindex duc index", description="Index directories into dirindex DB.")
         p.add_argument("dirs", nargs="*", metavar="DIR")
-        p.add_argument("-d", "--database", dest="db")
+        p.add_argument("-f", "--db-file", dest="db", metavar="PATH")
+        p.add_argument("-d", "--root-dir", dest="root_dir", metavar="DIR")
         p.add_argument("-x", "--one-file-system", action="store_true")
         p.add_argument("-e", "--exclude", action="append", default=[])
         p.add_argument("-j", "--jobs", type=int, default=None, metavar="N")
@@ -461,7 +464,9 @@ def cmd_duc(
         ns = p.parse_args(rest)
         u_args: List[str] = []
         if ns.db:
-            u_args.extend(["-d", ns.db])
+            u_args.extend(["-f", ns.db])
+        if ns.root_dir:
+            u_args.extend(["-d", ns.root_dir])
         if ns.one_file_system:
             u_args.append("-x")
         for ex in ns.exclude:
@@ -477,6 +482,7 @@ def cmd_duc(
         return cmd_update_fn(
             u_args,
             global_db=global_db,
+            global_root_dir=global_root_dir,
             global_conf=global_conf,
             global_verbose=global_verbose,
             global_progress=global_progress,
@@ -490,14 +496,17 @@ def cmd_duc(
         p.add_argument("-a", "--apparent", action="store_true")
         p.add_argument("-b", "--bytes", action="store_true")
         p.add_argument("--si", action="store_true")
-        p.add_argument("-d", "--database", dest="db")
+        p.add_argument("-f", "--db-file", dest="db", metavar="PATH")
+        p.add_argument("-d", "--root-dir", dest="root_dir", metavar="DIR")
         add_auto_update_args(p)
         ns = p.parse_args(rest)
+        eff_root_dir = ns.root_dir or global_root_dir
         eff_auto = ns.auto_update if ns.auto_update is not None else global_auto
         db = open_ro_db(
             ns.db or global_db,
             "dirindex duc info",
             config_path=global_conf,
+            root_dir=eff_root_dir,
             auto_update=eff_auto,
             verbose=global_verbose,
             progress=global_progress,
@@ -520,7 +529,8 @@ def cmd_duc(
         p.add_argument("-F", "--classify", action="store_true")
         p.add_argument("-c", "--color", action="store_true")
         p.add_argument("--count", action="store_true")
-        p.add_argument("-d", "--database", dest="db")
+        p.add_argument("-f", "--db-file", dest="db", metavar="PATH")
+        p.add_argument("-d", "--root-dir", dest="root_dir", metavar="DIR")
         add_auto_update_args(p)
         p.add_argument("-D", "--directory", action="store_true")
         p.add_argument("--dirs-only", action="store_true")
@@ -530,11 +540,15 @@ def cmd_duc(
         p.add_argument("-n", "--name-sort", action="store_true")
         p.add_argument("-R", "--recursive", action="store_true")
         ns = p.parse_args(rest)
+        eff_root_dir = ns.root_dir or global_root_dir
+        if ns.paths and not validate_paths_within_root(ns.paths, eff_root_dir, "dirindex duc ls"):
+            return 2
         eff_auto = ns.auto_update if ns.auto_update is not None else global_auto
         db = open_ro_db(
             ns.db or global_db,
             "dirindex duc ls",
             config_path=global_conf,
+            root_dir=eff_root_dir,
             target_paths=ns.paths or None,
             auto_update=eff_auto,
             verbose=global_verbose,
@@ -557,17 +571,22 @@ def cmd_duc(
         p = argparse.ArgumentParser(prog=f"dirindex duc {sub}", description=f"Dump {sub.upper()} output.")
         p.add_argument("path", nargs="?", metavar="PATH")
         p.add_argument("-a", "--apparent", action="store_true")
-        p.add_argument("-d", "--database", dest="db")
+        p.add_argument("-f", "--db-file", dest="db", metavar="PATH")
+        p.add_argument("-d", "--root-dir", dest="root_dir", metavar="DIR")
         add_auto_update_args(p)
         p.add_argument("-x", "--exclude-files", action="store_true")
         p.add_argument("-s", "--min_size", "--min-size", dest="min_size", default="0")
         ns = p.parse_args(rest)
+        eff_root_dir = ns.root_dir or global_root_dir
+        if ns.path and not validate_paths_within_root([ns.path], eff_root_dir, f"dirindex duc {sub}"):
+            return 2
         min_sz = parse_size_spec(ns.min_size) if ns.min_size and ns.min_size != "0" else 0
         eff_auto = ns.auto_update if ns.auto_update is not None else global_auto
         db = open_ro_db(
             ns.db or global_db,
             f"dirindex duc {sub}",
             config_path=global_conf,
+            root_dir=eff_root_dir,
             target_paths=[ns.path] if ns.path else None,
             auto_update=eff_auto,
             verbose=global_verbose,
@@ -586,7 +605,8 @@ def cmd_duc(
         p = argparse.ArgumentParser(prog="dirindex duc graph", description="Generate a sunburst graph.")
         p.add_argument("path", nargs="?", metavar="PATH")
         p.add_argument("-a", "--apparent", action="store_true")
-        p.add_argument("-d", "--database", dest="db")
+        p.add_argument("--db-file", dest="db", metavar="PATH")
+        p.add_argument("-d", "--root-dir", dest="root_dir", metavar="DIR")
         add_auto_update_args(p)
         p.add_argument("-f", "--format", dest="fmt", choices=["svg", "html", "png"], default=None)
         p.add_argument("-l", "--levels", type=int, default=4)
@@ -595,11 +615,15 @@ def cmd_duc(
         p.add_argument("--ring-gap", type=int, default=2)
         p.add_argument("-s", "--size", type=int, default=800)
         ns = p.parse_args(rest)
+        eff_root_dir = ns.root_dir or global_root_dir
+        if ns.path and not validate_paths_within_root([ns.path], eff_root_dir, "dirindex duc graph"):
+            return 2
         eff_auto = ns.auto_update if ns.auto_update is not None else global_auto
         db = open_ro_db(
             ns.db or global_db,
             "dirindex duc graph",
             config_path=global_conf,
+            root_dir=eff_root_dir,
             target_paths=[ns.path] if ns.path else None,
             auto_update=eff_auto,
             verbose=global_verbose,
@@ -622,16 +646,21 @@ def cmd_duc(
         p.add_argument("-a", "--apparent", action="store_true")
         p.add_argument("-b", "--bytes", action="store_true")
         p.add_argument("--count", action="store_true")
-        p.add_argument("-d", "--database", dest="db")
+        p.add_argument("-f", "--db-file", dest="db", metavar="PATH")
+        p.add_argument("-d", "--root-dir", dest="root_dir", metavar="DIR")
         add_auto_update_args(p)
         p.add_argument("-n", "--name-sort", action="store_true")
         p.add_argument("--no-color", action="store_true")
         ns = p.parse_args(rest)
+        eff_root_dir = ns.root_dir or global_root_dir
+        if ns.path and not validate_paths_within_root([ns.path], eff_root_dir, "dirindex duc ui"):
+            return 2
         eff_auto = ns.auto_update if ns.auto_update is not None else global_auto
         db = open_ro_db(
             ns.db or global_db,
             "dirindex duc ui",
             config_path=global_conf,
+            root_dir=eff_root_dir,
             target_paths=[ns.path] if ns.path else None,
             auto_update=eff_auto,
             verbose=global_verbose,
@@ -656,6 +685,7 @@ def cmd_duc(
         return cmd_gui(
             rest,
             global_db=global_db,
+            global_root_dir=global_root_dir,
             global_conf=global_conf,
             global_auto=global_auto,
             global_verbose=global_verbose,

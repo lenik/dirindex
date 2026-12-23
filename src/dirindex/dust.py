@@ -23,7 +23,7 @@ from .formatters import (
     normalize_path,
     parse_size_spec,
 )
-from .removable import add_auto_update_args
+from .removable import add_auto_update_args, validate_paths_within_root
 
 
 _UNIT_DIVISORS: Dict[str, Tuple[int, str]] = {
@@ -515,6 +515,7 @@ def cmd_dust(
     args: Sequence[str],
     *,
     global_db: Optional[str],
+    global_root_dir: Optional[str] = None,
     global_conf: Optional[str] = None,
     global_auto: Optional[bool] = None,
     global_verbose: int = 0,
@@ -527,7 +528,8 @@ def cmd_dust(
         description="Instant dust-like visual disk usage tree backed by dirindex SQLite DB.",
     )
     p.add_argument("paths", nargs="*", metavar="PATH", help="Directories or files to inspect")
-    p.add_argument("--db", "--database", dest="db", help="SQLite database path")
+    p.add_argument("--db-file", dest="db", metavar="PATH", help="SQLite database path")
+    p.add_argument("--root-dir", dest="root_dir", metavar="DIR", help="Root directory for index")
     add_auto_update_args(p)
     p.add_argument("-d", "--depth", type=int, default=None, help="Depth to show")
     p.add_argument("-n", "--number-of-lines", type=int, default=None, help="Display the N largest entries")
@@ -555,6 +557,10 @@ def cmd_dust(
     p.add_argument("-m", "--filetime", choices=["a", "c", "m"], default=None, help="Display/sort by deep mtime")
     ns = p.parse_args(list(args))
 
+    eff_root_dir = ns.root_dir or global_root_dir
+    if ns.paths and not validate_paths_within_root(ns.paths, eff_root_dir, "dirindex dust"):
+        return 2
+
     min_sz = 0
     if ns.min_size:
         try:
@@ -568,6 +574,7 @@ def cmd_dust(
         ns.db or global_db,
         "dirindex dust",
         config_path=global_conf,
+        root_dir=eff_root_dir,
         target_paths=ns.paths or None,
         auto_update=eff_auto,
         verbose=global_verbose,

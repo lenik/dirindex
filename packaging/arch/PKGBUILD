@@ -27,5 +27,5 @@ package() {
   cd "$startdir/../.."
   DESTDIR="$pkgdir" meson install -C build-arch
   chmod 4755 "$pkgdir/usr/bin/dirindex-update"
-  install -d "$pkgdir/var/lib/dirindex"
+  install -d "$pkgdir/var/log/dirindex"
 }

@@ -10,11 +10,12 @@
  * `dirindex-update.py` entry script.
  *
  * Security model when installed setuid root (geteuid() == 0 && getuid() != 0):
- *   - If the caller requests a custom database (-d / --db / --database),
+ *   - If the caller requests a custom database (-f / --db-file / -o / --output),
+ *     custom root directory (-d / --root-dir), or custom config (-c / --config),
  *     privileges are irreversibly dropped back to the real uid/gid before
  *     exec so a non-root user cannot write arbitrary files as root.
  *   - Otherwise, root privileges are kept ONLY to update the fixed system
- *     database (/var/lib/dirindex/dirindex.db) via `--system-db`, with
+ *     database (/var/log/dirindex/dirindex.db) via `--system-db`, with
  *     dangerous environment variables stripped and `python3 -I` enforced.
  */
 
@@ -49,16 +50,17 @@ static int has_custom_db_or_conf_arg(int argc, char **argv) {
         if (strcmp(a, "--") == 0) {
             break;
         }
-        if (strcmp(a, "-d") == 0 || strcmp(a, "--db") == 0 || strcmp(a, "--database") == 0 ||
+        if (strcmp(a, "-f") == 0 || strcmp(a, "--db-file") == 0 ||
+            strcmp(a, "-d") == 0 || strcmp(a, "--root-dir") == 0 ||
             strcmp(a, "-o") == 0 || strcmp(a, "--output") == 0 ||
             strcmp(a, "-c") == 0 || strcmp(a, "--config") == 0) {
             return 1;
         }
-        if (strncmp(a, "--db=", 5) == 0 || strncmp(a, "--database=", 11) == 0 ||
+        if (strncmp(a, "--db-file=", 10) == 0 || strncmp(a, "--root-dir=", 11) == 0 ||
             strncmp(a, "--output=", 9) == 0 || strncmp(a, "--config=", 9) == 0) {
             return 1;
         }
-        if (a[0] == '-' && (a[1] == 'd' || a[1] == 'o' || a[1] == 'c') && a[2] != '\0') {
+        if (a[0] == '-' && (a[1] == 'f' || a[1] == 'd' || a[1] == 'o' || a[1] == 'c') && a[2] != '\0') {
             return 1;
         }
     }

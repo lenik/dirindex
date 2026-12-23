@@ -47,7 +47,7 @@ meson compile -C build
 %install
 meson install -C build --destdir=%{buildroot}
 chmod 4755 %{buildroot}%{_bindir}/dirindex-update
-mkdir -p %{buildroot}%{_localstatedir}/lib/dirindex
+mkdir -p %{buildroot}%{_localstatedir}/log/dirindex
 
 %files
 %{_bindir}/dirindex
@@ -63,7 +63,7 @@ mkdir -p %{buildroot}%{_localstatedir}/lib/dirindex
 %{_sysconfdir}/cron.daily/dirindex
 %{_prefix}/lib/systemd/system/dirindex-update.service
 %{_prefix}/lib/systemd/system/dirindex-update.timer
-%dir %{_localstatedir}/lib/dirindex
+%dir %{_localstatedir}/log/dirindex
 
 %changelog
 * Sat Dec 19 2026 Lenik (谢继雷) <dirindex@bodz.net>

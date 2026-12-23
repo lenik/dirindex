@@ -236,13 +236,13 @@ class DucDustGuiTests(unittest.TestCase):
     def test_cli_dispatch_dust_duc_and_gui_headless(self) -> None:
         buf = io.StringIO()
         with redirect_stdout(buf):
-            rc = cli_main(["dirindex", "-d", self.db_path, "dust", "-c", "-r", self.proj])
+            rc = cli_main(["dirindex", "-f", self.db_path, "dust", "-c", "-r", self.proj])
         self.assertEqual(rc, 0)
         self.assertIn("media", buf.getvalue())
 
         buf2 = io.StringIO()
         with redirect_stdout(buf2):
-            rc2 = cli_main(["dirindex", "-d", self.db_path, "duc", "ls", "-F", self.proj])
+            rc2 = cli_main(["dirindex", "-f", self.db_path, "duc", "ls", "-F", self.proj])
         self.assertEqual(rc2, 0)
         self.assertIn("media/", buf2.getvalue())
 

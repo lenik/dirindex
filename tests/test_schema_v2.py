@@ -274,7 +274,7 @@ class BlobAndSchemaV2Tests(unittest.TestCase):
         out = io.StringIO()
         err = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            rc = cli_main(["dirindex", "-d", db_path, "du", "-s", str(tree)])
+            rc = cli_main(["dirindex", "-f", db_path, "du", "-s", str(tree)])
         self.assertEqual(rc, 0, msg=err.getvalue())
         self.assertIn("migrating database", err.getvalue())
         self.assertIn("v2 to v3", err.getvalue())
@@ -371,7 +371,7 @@ class BlobAndSchemaV2Tests(unittest.TestCase):
         out = io.StringIO()
         err = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            rc = cli_main(["dirindex", "-d", future_path, "info"])
+            rc = cli_main(["dirindex", "-f", future_path, "info"])
         self.assertEqual(rc, 1)
         self.assertIn("newer schema v999", err.getvalue())
 

@@ -16,9 +16,10 @@ from .config import (
     RUNNING_FROM_BUILD_DIR,
     SYSTEM_DATADIR,
     load_config,
+    local_db_path,
     user_datadir,
 )
-from .formatters import join_child_path
+from .formatters import join_child_path, normalize_path
 
 SCHEMA_VERSION = 3
 
@@ -137,8 +138,17 @@ def resolve_db_path(
     system_only: bool = False,
     config_path: Optional[str] = None,
     datadir: Optional[str] = None,
+    root_dir: Optional[str] = None,
+    mount_point: Optional[str] = None,
 ) -> str:
-    """Resolve which SQLite database file to open."""
+    """Resolve which SQLite database file to open.
+
+    Default db-file order (when no explicit -f/--db-file or DIRINDEX_DB):
+      1. <root_dir>/.dirindex/dirindex.db (when root_dir is specified and != '/')
+      2. <mount_point>/.dirindex/dirindex.db (when on a removable mount point)
+      3. /.dirindex/dirindex.db (if it exists)
+      4. Configured DATADIR / /var/log/dirindex/dirindex.db (or user cache dir)
+    """
     if system_only:
         return load_config(system_only=True).db_path
     if explicit_db:
@@ -148,10 +158,30 @@ def resolve_db_path(
     if env_db:
         return os.path.abspath(os.path.expanduser(env_db))
 
+    if root_dir:
+        norm_root = normalize_path(root_dir)
+        r_db = local_db_path(norm_root)
+        if norm_root != "/":
+            return r_db
+        if os.path.exists(r_db):
+            return r_db
+
+    if mount_point:
+        return local_db_path(normalize_path(mount_point))
+
+    root_local_db = local_db_path("/")
+    if not for_write and os.path.exists(root_local_db):
+        return root_local_db
+
     if datadir:
         cfg_db = os.path.join(os.path.abspath(os.path.expanduser(datadir)), DB_FILENAME)
     else:
-        cfg_db = load_config(config_path, system_only=False).db_path
+        cfg_db = load_config(
+            config_path,
+            system_only=False,
+            root_dir=root_dir,
+            mount_point=mount_point,
+        ).db_path
 
     if for_write or os.path.exists(cfg_db):
         return cfg_db

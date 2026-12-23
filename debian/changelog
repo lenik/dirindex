@@ -1,3 +1,17 @@
+dirindex (0.6.0) unstable; urgency=medium
+
+  * Replace -d/--db/--database with -f/--db-file PATH and add -d/--root-
+    dir DIR (default / or removable mount point)
+  * Resolve default DB file from <root>/.dirindex/dirindex.db,
+    <mount>/.dirindex/dirindex.db, or /var/log/dirindex/dirindex.db; and
+    default config from <root>/.dirindex/dirindex.conf,
+    <mount>/.dirindex/dirindex.conf, or /etc/dirindex.conf
+  * Error when FILE-ARG is outside --root-dir, and auto-create/update DB
+    when --root-dir is specified and DB is missing or older than OUTDATE
+    (default 1d)
+
+ -- Lenik (谢继雷) <lenik@bodz.net>  Wed, 23 Dec 2026 19:56:12 +0800
+
 dirindex (0.5.1) unstable; urgency=medium
 
   * Make gui the default subcommand so 'dirindex .' and bare 'dirindex'

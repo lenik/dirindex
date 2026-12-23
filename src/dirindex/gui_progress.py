@@ -26,6 +26,8 @@ class RoDbPlan:
     is_removable: bool
     should_auto_update: bool
     update_targets: List[str]
+    root_dir: Optional[str] = None
+    mount_point: Optional[str] = None
 
 
 class GuiIndexProgressReporter:
@@ -267,6 +269,8 @@ def run_gui_prepare_db(
                 plan.db_path,
                 plan.update_targets,
                 config_path=config_path,
+                root_dir=plan.root_dir,
+                mount_point=plan.mount_point,
                 prog=prog,
                 verbose=verbose,
                 progress=False,

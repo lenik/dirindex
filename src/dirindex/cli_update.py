@@ -22,6 +22,7 @@ from .removable import (
     detect_removable_mounts,
     find_removable_mount,
     removable_db_path,
+    validate_paths_within_root,
 )
 
 
@@ -98,8 +99,9 @@ def make_update_parser(prog: str) -> argparse.ArgumentParser:
         description="Incrementally update the dirindex SQLite database using mtime.",
     )
     p.add_argument("dirs", nargs="*", metavar="DIR", help="Directory path(s) to index or update")
-    p.add_argument("-c", "--config", dest="config", help="Configuration file path (default: /etc/dirindex.conf or ~/.config/dirindex/dirindex.conf)")
-    p.add_argument("-d", "--db", "--database", "-o", "--output", dest="db", help="SQLite database path")
+    p.add_argument("-c", "--config", dest="config", help="Configuration file path (default: <root>/.dirindex/dirindex.conf or /etc/dirindex.conf)")
+    p.add_argument("-f", "--db-file", "-o", "--output", dest="db", metavar="PATH", help="SQLite database path")
+    p.add_argument("-d", "--root-dir", dest="root_dir", metavar="DIR", help="Root directory for index (default: / or mount point for removable)")
     p.add_argument("-U", "--database-root", action="append", default=[], metavar="DIR", help="Directory root to index (updatedb compatibility)")
     p.add_argument("-x", "--one-file-system", action="store_true", help="Stay on the same filesystem")
     p.add_argument("--exclude", action="append", default=[], metavar="PATTERN", help="Exclude entries matching glob pattern")
@@ -111,7 +113,7 @@ def make_update_parser(prog: str) -> argparse.ArgumentParser:
     p.add_argument("--no-exclude-removable", action="store_true", help="Do not exclude removable disks during indexing")
     p.add_argument("-m", "--fast", "--mtime-skip", dest="fast", action="store_true", help="Skip scandir() on directories whose mtime/ctime is unchanged (default)")
     p.add_argument("--check-files", action="store_true", help="Also stat regular files inside directories whose mtime is unchanged")
-    p.add_argument("-f", "--full", action="store_true", help="Force full rescan ignoring cached mtime")
+    p.add_argument("--full", action="store_true", help="Force full rescan ignoring cached mtime")
     p.add_argument("-j", "--jobs", type=int, default=None, metavar="N", help="Max concurrent drive-scanning workers (0 = auto based on drives/RAM/CPU, 1 = sequential)")
     p.add_argument("--remove-root", action="append", default=[], metavar="DIR", help="Remove an indexed root from the database")
     p.add_argument("--vacuum", action="store_true", help="Optimize FTS5 index and VACUUM SQLite database after update")
@@ -128,6 +130,8 @@ def auto_update_db(
     targets: Sequence[str],
     *,
     config_path: Optional[str] = None,
+    root_dir: Optional[str] = None,
+    mount_point: Optional[str] = None,
     prog: str = "dirindex",
     verbose: int = 0,
     progress: bool = False,
@@ -141,7 +145,12 @@ def auto_update_db(
     contention on an already-existing DB), or False if the DB does not exist
     and could not be created.
     """
-    cfg = load_config(config_path, system_only=False)
+    cfg = load_config(
+        config_path,
+        system_only=False,
+        root_dir=root_dir,
+        mount_point=mount_point,
+    )
 
     try:
         lock_ctx = update_lock(db_path)
@@ -275,7 +284,7 @@ def _run_update_for_db(
     quiet: bool,
     prog: str,
     global_progress: bool = False,
-    is_removable_db: bool = False,
+    removable_mount: Optional[str] = None,
 ) -> int:
     try:
         lock_ctx = update_lock(db_path)
@@ -320,8 +329,8 @@ def _run_update_for_db(
                 existing_roots = db.get_roots()
                 if existing_roots:
                     eff_targets = [r.path for r in existing_roots]
-                elif is_removable_db:
-                    eff_targets = [os.path.dirname(os.path.abspath(db_path))]
+                elif removable_mount:
+                    eff_targets = [removable_mount]
                 elif cfg.roots and (
                     cfg.config_path is not None
                     or (hasattr(os, "geteuid") and os.geteuid() == 0)
@@ -427,6 +436,7 @@ def cmd_update(
     args: Sequence[str],
     *,
     global_db: Optional[str],
+    global_root_dir: Optional[str] = None,
     global_conf: Optional[str] = None,
     global_verbose: int,
     global_quiet: bool,
@@ -443,11 +453,51 @@ def cmd_update(
         return 0
 
     explicit_db = ns.db or global_db
+    explicit_root_dir = ns.root_dir or global_root_dir
     explicit_conf = ns.config or global_conf
     verbose = global_verbose + ns.verbose
     quiet = global_quiet or ns.quiet
 
     raw_targets = list(ns.database_root) + list(ns.dirs)
+
+    if explicit_root_dir:
+        if not validate_paths_within_root(raw_targets, explicit_root_dir, prog):
+            return 2
+        if not validate_paths_within_root(ns.remove_root, explicit_root_dir, prog):
+            return 2
+        norm_root = normalize_path(explicit_root_dir)
+        rem_mounts = detect_removable_mounts()
+        rem_mount = find_removable_mount(norm_root, removable_mounts=rem_mounts)
+        cfg = load_config(
+            explicit_conf,
+            system_only=bool(ns.system_db),
+            root_dir=norm_root,
+            mount_point=rem_mount,
+        )
+        db_path = resolve_db_path(
+            explicit_db,
+            for_write=True,
+            system_only=bool(ns.system_db),
+            config_path=explicit_conf,
+            datadir=cfg.datadir,
+            root_dir=norm_root,
+            mount_point=rem_mount,
+        )
+        if not raw_targets and not ns.remove_root:
+            raw_targets = [norm_root]
+        return _run_update_for_db(
+            db_path,
+            raw_targets,
+            list(ns.remove_root),
+            ns=ns,
+            cfg=cfg,
+            verbose=verbose,
+            quiet=quiet,
+            prog=prog,
+            global_progress=global_progress,
+            removable_mount=rem_mount,
+        )
+
     use_removable_routing = (
         not explicit_db
         and not os.environ.get("DIRINDEX_DB")
@@ -508,16 +558,22 @@ def cmd_update(
     if not raw_targets and not ns.remove_root:
         cwd_rem = find_removable_mount(os.getcwd(), removable_mounts=rem_mounts)
         if cwd_rem is not None:
+            rem_cfg = load_config(
+                explicit_conf,
+                system_only=False,
+                mount_point=cwd_rem,
+            )
             return _run_update_for_db(
                 removable_db_path(cwd_rem),
                 [],
                 [],
                 ns=ns,
-                cfg=cfg,
+                cfg=rem_cfg,
                 verbose=verbose,
                 quiet=quiet,
                 prog=prog,
-                is_removable_db=True,
+                global_progress=global_progress,
+                removable_mount=cwd_rem,
             )
         return _run_update_for_db(
             default_db_path,
@@ -531,32 +587,37 @@ def cmd_update(
             global_progress=global_progress,
         )
 
-    # Group targets and remove_roots by their resolved DB path (local .dirindex for removable disks)
-    groups: dict[str, tuple[list[str], list[str], bool]] = {}
+    # Group targets and remove_roots by their resolved DB path (local .dirindex/dirindex.db for removable disks)
+    groups: dict[str, tuple[list[str], list[str], Optional[str]]] = {}
     for rem in ns.remove_root:
         rm = find_removable_mount(rem, removable_mounts=rem_mounts)
         dbp = removable_db_path(rm) if rm is not None else default_db_path
-        t_list, r_list, _ = groups.setdefault(dbp, ([], [], rm is not None))
+        t_list, r_list, _ = groups.setdefault(dbp, ([], [], rm))
         r_list.append(rem)
     for t in raw_targets:
         rm = find_removable_mount(t, removable_mounts=rem_mounts)
         dbp = removable_db_path(rm) if rm is not None else default_db_path
-        t_list, r_list, _ = groups.setdefault(dbp, ([], [], rm is not None))
+        t_list, r_list, _ = groups.setdefault(dbp, ([], [], rm))
         t_list.append(t)
 
     rc = 0
-    for dbp, (t_list, r_list, is_rem) in groups.items():
+    for dbp, (t_list, r_list, rm) in groups.items():
+        group_cfg = (
+            load_config(explicit_conf, system_only=False, mount_point=rm)
+            if rm is not None
+            else cfg
+        )
         sub_rc = _run_update_for_db(
             dbp,
             t_list,
             r_list,
             ns=ns,
-            cfg=cfg,
+            cfg=group_cfg,
             verbose=verbose,
             quiet=quiet,
             prog=prog,
             global_progress=global_progress,
-            is_removable_db=is_rem,
+            removable_mount=rm,
         )
         if sub_rc != 0:
             rc = sub_rc

@@ -19,7 +19,7 @@ from .cli_update import (
 from .config import load_config, run_config_cmd
 from .db import DirIndexDB, LegacySchemaError, UnsupportedSchemaError, resolve_db_path
 from .du import run_du
-from .formatters import parse_size_spec
+from .formatters import normalize_path, parse_size_spec
 from .gui_progress import RoDbPlan
 from .i18n import _, init_i18n
 from .info import run_info
@@ -29,8 +29,10 @@ from .removable import (
     add_auto_update_args,
     detect_removable_mounts,
     find_removable_mount,
-    removable_db_path,
+    is_db_outdated,
+    is_path_within,
     resolve_auto_update,
+    validate_paths_within_root,
 )
 from .tui import TuiOptions, run_tui
 
@@ -62,9 +64,10 @@ def print_main_help(out: TextIO) -> None:
             "\n"
             "Global options:\n"
             "  -c, --config PATH          configuration file path (env: DIRINDEX_CONF)\n"
-            "  -d, --db, --database PATH  SQLite database path (env: DIRINDEX_DB)\n"
+            "  -f, --db-file PATH         SQLite database path (env: DIRINDEX_DB)\n"
+            "  -d, --root-dir DIR         root directory (default: / or mount point for removable)\n"
             "      --auto                 enable auto update on access (env: DIRINDEX_AUTO=1;\n"
-            "                             default on removable disks)\n"
+            "                             default on removable disks or outdated --root-dir DB)\n"
             "      --noauto               disable auto update on access (env: DIRINDEX_AUTO=0)\n"
             "      --progress             show live progress / migration animation on stderr\n"
             "  -v, --verbose              increase verbosity (repeatable)\n"
@@ -95,6 +98,7 @@ def print_main_help(out: TextIO) -> None:
 def _split_global_options(argv: Sequence[str]) -> Tuple_Global:
     """Parse global options appearing BEFORE the subcommand without swallowing subcommand flags."""
     db_path: Optional[str] = None
+    root_dir: Optional[str] = None
     conf_path: Optional[str] = None
     auto_update: Optional[bool] = None
     progress = False
@@ -144,19 +148,27 @@ def _split_global_options(argv: Sequence[str]) -> Tuple_Global:
         elif arg.startswith("-c") and len(arg) > 2:
             conf_path = arg[2:]
             i += 1
-        elif arg in ("-d", "--db", "--database"):
+        elif arg in ("-f", "--db-file"):
             if i + 1 >= n:
                 raise ValueError(f"option {arg} requires a database path")
             db_path = argv[i + 1]
             i += 2
-        elif arg.startswith("--db="):
+        elif arg.startswith("--db-file="):
             db_path = arg.split("=", 1)[1]
             i += 1
-        elif arg.startswith("--database="):
-            db_path = arg.split("=", 1)[1]
+        elif arg.startswith("-f") and len(arg) > 2:
+            db_path = arg[2:]
+            i += 1
+        elif arg in ("-d", "--root-dir"):
+            if i + 1 >= n:
+                raise ValueError(f"option {arg} requires a root directory path")
+            root_dir = argv[i + 1]
+            i += 2
+        elif arg.startswith("--root-dir="):
+            root_dir = arg.split("=", 1)[1]
             i += 1
         elif arg.startswith("-d") and len(arg) > 2:
-            db_path = arg[2:]
+            root_dir = arg[2:]
             i += 1
         elif arg.startswith("-v") and all(c == "v" for c in arg[1:]):
             verbose += len(arg) - 1
@@ -166,7 +178,7 @@ def _split_global_options(argv: Sequence[str]) -> Tuple_Global:
 
     cmd = argv[i] if i < n else None
     rest = list(argv[i + 1 :]) if i < n else []
-    return db_path, conf_path, auto_update, progress, verbose, quiet, show_help, show_version, cmd, rest
+    return db_path, root_dir, conf_path, auto_update, progress, verbose, quiet, show_help, show_version, cmd, rest
 
 
 Tuple_Global = tuple
@@ -176,6 +188,7 @@ def _cmd_update(
     args: Sequence[str],
     *,
     global_db: Optional[str],
+    global_root_dir: Optional[str] = None,
     global_conf: Optional[str] = None,
     global_verbose: int,
     global_quiet: bool,
@@ -186,6 +199,7 @@ def _cmd_update(
     return _cmd_update_impl(
         args,
         global_db=global_db,
+        global_root_dir=global_root_dir,
         global_conf=global_conf,
         global_verbose=global_verbose,
         global_quiet=global_quiet,
@@ -200,14 +214,18 @@ def plan_ro_db_access(
     explicit_db: Optional[str],
     *,
     config_path: Optional[str] = None,
+    root_dir: Optional[str] = None,
     target_paths: Optional[Sequence[str]] = None,
     auto_update: Optional[bool] = None,
 ) -> RoDbPlan:
     """Resolve database path and whether auto-update should run before opening RO."""
+    norm_root = normalize_path(root_dir) if root_dir else None
     rem_mounts = detect_removable_mounts()
     rem_mount: Optional[str] = None
     if rem_mounts:
-        if target_paths:
+        if norm_root:
+            rem_mount = find_removable_mount(norm_root, removable_mounts=rem_mounts)
+        elif target_paths:
             for tp in target_paths:
                 rm = find_removable_mount(tp, removable_mounts=rem_mounts)
                 if rm is not None:
@@ -217,20 +235,39 @@ def plan_ro_db_access(
             rem_mount = find_removable_mount(os.getcwd(), removable_mounts=rem_mounts)
 
     is_removable = rem_mount is not None
+    cfg = load_config(
+        config_path,
+        system_only=False,
+        root_dir=norm_root,
+        mount_point=rem_mount,
+    )
+    db_path = resolve_db_path(
+        explicit_db,
+        for_write=False,
+        config_path=config_path,
+        root_dir=norm_root,
+        mount_point=rem_mount,
+    )
+
+    has_root_dir = norm_root is not None
+    db_outdated = is_db_outdated(db_path, cfg.outdate_seconds) if has_root_dir else False
+    should_auto = resolve_auto_update(
+        auto_update,
+        is_removable=is_removable,
+        has_root_dir=has_root_dir,
+        db_outdated=db_outdated,
+    )
+
     use_local_rem_db = (
         is_removable
+        and not has_root_dir
         and not explicit_db
         and not os.environ.get("DIRINDEX_DB")
     )
-
-    if use_local_rem_db and rem_mount is not None:
-        db_path = removable_db_path(rem_mount)
-    else:
-        db_path = resolve_db_path(explicit_db, for_write=False, config_path=config_path)
-
-    should_auto = resolve_auto_update(auto_update, is_removable=is_removable)
-    if use_local_rem_db and rem_mount is not None:
-        update_targets: list[str] = [rem_mount]
+    if norm_root is not None:
+        update_targets: list[str] = [norm_root]
+    elif use_local_rem_db and rem_mount is not None:
+        update_targets = [rem_mount]
     elif target_paths:
         update_targets = list(target_paths)
     else:
@@ -241,6 +278,8 @@ def plan_ro_db_access(
         is_removable=is_removable,
         should_auto_update=should_auto,
         update_targets=update_targets,
+        root_dir=norm_root,
+        mount_point=rem_mount,
     )
 
 
@@ -249,6 +288,7 @@ def _open_ro_db(
     prog: str,
     *,
     config_path: Optional[str] = None,
+    root_dir: Optional[str] = None,
     target_paths: Optional[Sequence[str]] = None,
     auto_update: Optional[bool] = None,
     verbose: int = 0,
@@ -258,6 +298,7 @@ def _open_ro_db(
     plan = plan_ro_db_access(
         explicit_db,
         config_path=config_path,
+        root_dir=root_dir,
         target_paths=target_paths,
         auto_update=auto_update,
     )
@@ -269,6 +310,8 @@ def _open_ro_db(
                 db_path,
                 plan.update_targets,
                 config_path=config_path,
+                root_dir=plan.root_dir,
+                mount_point=plan.mount_point,
                 prog=prog,
                 verbose=verbose,
                 progress=progress,
@@ -326,6 +369,7 @@ def _cmd_locate(
     args: Sequence[str],
     *,
     global_db: Optional[str],
+    global_root_dir: Optional[str] = None,
     global_conf: Optional[str] = None,
     global_auto: Optional[bool] = None,
     global_verbose: int = 0,
@@ -338,7 +382,13 @@ def _cmd_locate(
         description="Search indexed paths using SQLite FTS5 trigram index (cf. plocate).",
     )
     p.add_argument("patterns", nargs="*", metavar="PATTERN", help="Search pattern(s) (substring, glob, or regex)")
-    p.add_argument("-d", "--db", "--database", dest="db", help="SQLite database path")
+    if prog in ("locate", "dirindex-locate"):
+        # Preserve plocate -d/--database compatibility when invoked via locate symlink
+        p.add_argument("-f", "--db-file", "-d", "--database", dest="db", metavar="PATH", help="SQLite database path")
+        p.add_argument("--root-dir", dest="root_dir", metavar="DIR", help="Root directory for index")
+    else:
+        p.add_argument("-f", "--db-file", dest="db", metavar="PATH", help="SQLite database path")
+        p.add_argument("-d", "--root-dir", dest="root_dir", metavar="DIR", help="Root directory for index")
     add_auto_update_args(p)
     p.add_argument("-b", "--basename", action="store_true", help="Match only the base name portion of paths")
     p.add_argument("-w", "--wholename", action="store_true", help="Match the whole path name (default)")
@@ -361,12 +411,17 @@ def _cmd_locate(
     if not ns.patterns:
         p.error("the following arguments are required: PATTERN")
 
+    eff_root_dir = ns.root_dir or global_root_dir
+    if ns.prefix and not validate_paths_within_root([ns.prefix], eff_root_dir, prog):
+        return 2
+
     eff_auto = ns.auto_update if ns.auto_update is not None else global_auto
     target_paths = [ns.prefix] if ns.prefix else None
     db = _open_ro_db(
         ns.db or global_db,
         prog,
         config_path=global_conf,
+        root_dir=eff_root_dir,
         target_paths=target_paths,
         auto_update=eff_auto,
         verbose=global_verbose,
@@ -402,6 +457,7 @@ def _cmd_du(
     args: Sequence[str],
     *,
     global_db: Optional[str],
+    global_root_dir: Optional[str] = None,
     global_conf: Optional[str] = None,
     global_auto: Optional[bool] = None,
     global_verbose: int = 0,
@@ -415,7 +471,8 @@ def _cmd_du(
     )
     p.add_argument("--help", action="help", help="Show this help message and exit")
     p.add_argument("paths", nargs="*", metavar="DIR", help="Directory or file path(s)")
-    p.add_argument("--db", "--database", dest="db", help="SQLite database path")
+    p.add_argument("-f", "--db-file", dest="db", metavar="PATH", help="SQLite database path")
+    p.add_argument("--root-dir", dest="root_dir", metavar="DIR", help="Root directory for index")
     add_auto_update_args(p)
     p.add_argument("-a", "--all", action="store_true", help="Write counts for all files, not just directories")
     p.add_argument("-s", "--summarize", action="store_true", help="Display only a total for each argument")
@@ -437,6 +494,10 @@ def _cmd_du(
     p.add_argument("--sort", choices=["size", "apparent", "name", "mtime", "count"], default=None, help="Sort output entries")
 
     ns = p.parse_args(list(args))
+
+    eff_root_dir = ns.root_dir or global_root_dir
+    if ns.paths and not validate_paths_within_root(ns.paths, eff_root_dir, "dirindex du"):
+        return 2
 
     apparent = ns.apparent_size or ns.bytes
     block_size = 1024
@@ -483,7 +544,12 @@ def _cmd_du(
         sort_by=ns.sort,
     )
 
-    if not explicit_db and not os.environ.get("DIRINDEX_DB") and len(ns.paths) > 1:
+    if (
+        not eff_root_dir
+        and not explicit_db
+        and not os.environ.get("DIRINDEX_DB")
+        and len(ns.paths) > 1
+    ):
         rem_mounts = detect_removable_mounts()
         if rem_mounts:
             grouped: list[tuple[Optional[str], list[str]]] = []
@@ -517,11 +583,16 @@ def _cmd_du(
                         db.close()
                 return rc
 
+    du_paths = list(ns.paths)
+    if not du_paths and eff_root_dir and not is_path_within(os.getcwd(), eff_root_dir):
+        du_paths = [normalize_path(eff_root_dir)]
+
     db = _open_ro_db(
         explicit_db,
         "dirindex du",
         config_path=global_conf,
-        target_paths=ns.paths or None,
+        root_dir=eff_root_dir,
+        target_paths=du_paths or None,
         auto_update=eff_auto,
         verbose=global_verbose,
         progress=global_progress,
@@ -530,7 +601,7 @@ def _cmd_du(
     if db is None:
         return 1
     try:
-        return run_du(db, ns.paths, **du_kwargs)
+        return run_du(db, du_paths, **du_kwargs)
     finally:
         db.close()
 
@@ -547,6 +618,7 @@ def _cmd_ncdu(
     args: Sequence[str],
     *,
     global_db: Optional[str],
+    global_root_dir: Optional[str] = None,
     global_conf: Optional[str] = None,
     global_auto: Optional[bool] = None,
     global_verbose: int = 0,
@@ -558,7 +630,8 @@ def _cmd_ncdu(
         description="Interactive ncurses disk usage viewer powered by dirindex DB (mimics ncdu).",
     )
     p.add_argument("dir", nargs="?", metavar="DIR", help="Directory to inspect")
-    p.add_argument("-d", "--db", "--database", dest="db", help="SQLite database path")
+    p.add_argument("-f", "--db-file", dest="db", metavar="PATH", help="SQLite database path")
+    p.add_argument("-d", "--root-dir", dest="root_dir", metavar="DIR", help="Root directory for index")
     add_auto_update_args(p)
     p.add_argument("--si", action="store_true", help="Use base-10 (SI) size prefixes")
     p.add_argument("--apparent-size", action="store_true", help="Show apparent size instead of disk usage")
@@ -575,6 +648,10 @@ def _cmd_ncdu(
     p.add_argument("-o", "--output", dest="export_json", metavar="FILE", help="Export directory tree in ncdu JSON format")
     p.add_argument("-n", "--non-interactive", action="store_true", help="Print a static snapshot without starting curses")
     ns = p.parse_args(list(args))
+
+    eff_root_dir = ns.root_dir or global_root_dir
+    if ns.dir and not validate_paths_within_root([ns.dir], eff_root_dir, "dirindex ncdu"):
+        return 2
 
     sort_by, descending = _parse_sort_spec(ns.sort)
     opts = TuiOptions(
@@ -600,6 +677,7 @@ def _cmd_ncdu(
         ns.db or global_db,
         "dirindex ncdu",
         config_path=global_conf,
+        root_dir=eff_root_dir,
         target_paths=[ns.dir] if ns.dir else None,
         auto_update=eff_auto,
         verbose=global_verbose,
@@ -618,6 +696,7 @@ def _cmd_gdu(
     args: Sequence[str],
     *,
     global_db: Optional[str],
+    global_root_dir: Optional[str] = None,
     global_conf: Optional[str] = None,
     global_auto: Optional[bool] = None,
     global_verbose: int = 0,
@@ -629,7 +708,8 @@ def _cmd_gdu(
         description="Fast disk usage viewer powered by dirindex DB (mimics gdu).",
     )
     p.add_argument("dir", nargs="?", metavar="DIR", help="Directory to inspect")
-    p.add_argument("--db", "--database", dest="db", help="SQLite database path")
+    p.add_argument("-f", "--db-file", dest="db", metavar="PATH", help="SQLite database path")
+    p.add_argument("-d", "--root-dir", dest="root_dir", metavar="DIR", help="Root directory for index")
     add_auto_update_args(p)
     p.add_argument("-a", "--show-apparent-size", action="store_true", help="Show apparent size")
     p.add_argument("-B", "--show-relative-size", action="store_true", help="Show relative percentage size")
@@ -643,6 +723,10 @@ def _cmd_gdu(
     p.add_argument("--no-prefix", action="store_true", help="Show raw byte counts in non-interactive mode")
     p.add_argument("-o", "--output-file", dest="export_json", metavar="FILE", help="Export tree to JSON file")
     ns = p.parse_args(list(args))
+
+    eff_root_dir = ns.root_dir or global_root_dir
+    if ns.dir and not validate_paths_within_root([ns.dir], eff_root_dir, "dirindex gdu"):
+        return 2
 
     opts = TuiOptions(
         mode="gdu",
@@ -669,6 +753,7 @@ def _cmd_gdu(
         ns.db or global_db,
         "dirindex gdu",
         config_path=global_conf,
+        root_dir=eff_root_dir,
         target_paths=[ns.dir] if ns.dir else None,
         auto_update=eff_auto,
         verbose=global_verbose,
@@ -687,6 +772,7 @@ def _cmd_baobab(
     args: Sequence[str],
     *,
     global_db: Optional[str],
+    global_root_dir: Optional[str] = None,
     global_conf: Optional[str] = None,
     global_auto: Optional[bool] = None,
     global_verbose: int = 0,
@@ -700,18 +786,24 @@ def _cmd_baobab(
         description="Graphical disk usage analyzer (Rings + Treemap) backed by dirindex DB.",
     )
     p.add_argument("dir", nargs="?", metavar="DIR", help="Directory to visualize")
-    p.add_argument("-d", "--db", "--database", dest="db", help="SQLite database path")
+    p.add_argument("-f", "--db-file", dest="db", metavar="PATH", help="SQLite database path")
+    p.add_argument("-d", "--root-dir", dest="root_dir", metavar="DIR", help="Root directory for index")
     add_auto_update_args(p)
     p.add_argument("-a", "--apparent-size", action="store_true", help="Show apparent size by default")
     p.add_argument("--si", action="store_true", help="Use SI (base-10) size prefixes")
     p.add_argument("--chart", choices=["rings", "treemap"], default="rings", help="Initial chart type")
     ns = p.parse_args(list(args))
 
+    eff_root_dir = ns.root_dir or global_root_dir
+    if ns.dir and not validate_paths_within_root([ns.dir], eff_root_dir, "dirindex baobab"):
+        return 2
+
     eff_auto = ns.auto_update if ns.auto_update is not None else global_auto
     db = _open_ro_db(
         ns.db or global_db,
         "dirindex baobab",
         config_path=global_conf,
+        root_dir=eff_root_dir,
         target_paths=[ns.dir] if ns.dir else None,
         auto_update=eff_auto,
         verbose=global_verbose,
@@ -736,6 +828,7 @@ def _cmd_info(
     args: Sequence[str],
     *,
     global_db: Optional[str],
+    global_root_dir: Optional[str] = None,
     global_conf: Optional[str] = None,
     global_auto: Optional[bool] = None,
     global_verbose: int = 0,
@@ -746,18 +839,21 @@ def _cmd_info(
         prog="dirindex info",
         description="Display dirindex database metadata and indexed root statistics.",
     )
-    p.add_argument("-d", "--db", "--database", dest="db", help="SQLite database path")
+    p.add_argument("-f", "--db-file", dest="db", metavar="PATH", help="SQLite database path")
+    p.add_argument("-d", "--root-dir", dest="root_dir", metavar="DIR", help="Root directory for index")
     add_auto_update_args(p)
     p.add_argument("--json", action="store_true", help="Output as JSON")
     p.add_argument("--si", action="store_true", help="Use SI (base-10) size prefixes")
     p.add_argument("-b", "--bytes", action="store_true", help="Show exact byte counts")
     ns = p.parse_args(list(args))
 
+    eff_root_dir = ns.root_dir or global_root_dir
     eff_auto = ns.auto_update if ns.auto_update is not None else global_auto
     db = _open_ro_db(
         ns.db or global_db,
         "dirindex info",
         config_path=global_conf,
+        root_dir=eff_root_dir,
         auto_update=eff_auto,
         verbose=global_verbose,
         progress=global_progress,
@@ -771,18 +867,35 @@ def _cmd_info(
         db.close()
 
 
-def _cmd_config(args: Sequence[str], *, global_conf: Optional[str] = None) -> int:
+def _cmd_config(
+    args: Sequence[str],
+    *,
+    global_conf: Optional[str] = None,
+    global_root_dir: Optional[str] = None,
+) -> int:
     p = argparse.ArgumentParser(
         prog="dirindex config",
         description="Show effective dirindex configuration or initialize user config.",
     )
     p.add_argument("-c", "--config", dest="config", help="Configuration file path")
+    p.add_argument("-d", "--root-dir", dest="root_dir", metavar="DIR", help="Root directory for config resolution")
     p.add_argument("--init", action="store_true", help="Write a template ~/.config/dirindex/dirindex.conf")
     p.add_argument("-f", "--force", action="store_true", help="Overwrite existing config when used with --init")
     p.add_argument("--json", action="store_true", help="Output effective configuration as JSON")
     ns = p.parse_args(list(args))
 
-    cfg = load_config(ns.config or global_conf)
+    eff_root_dir = ns.root_dir or global_root_dir
+    rem_mounts = detect_removable_mounts()
+    rem_mount = (
+        find_removable_mount(eff_root_dir or os.getcwd(), removable_mounts=rem_mounts)
+        if rem_mounts
+        else None
+    )
+    cfg = load_config(
+        ns.config or global_conf,
+        root_dir=eff_root_dir,
+        mount_point=rem_mount,
+    )
     return run_config_cmd(cfg, as_json=ns.json, init_user=ns.init, force=ns.force)
 
 
@@ -806,7 +919,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         )
 
     try:
-        db_path, conf_path, auto_update, progress, verbose, quiet, show_help, show_version, cmd, rest = _split_global_options(raw_argv[1:])
+        db_path, root_dir, conf_path, auto_update, progress, verbose, quiet, show_help, show_version, cmd, rest = _split_global_options(raw_argv[1:])
     except ValueError as exc:
         print(f"dirindex: {exc}", file=sys.stderr)
         print("Try 'dirindex --help' for more information.", file=sys.stderr)
@@ -826,6 +939,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return cmd_gui(
             [],
             global_db=db_path,
+            global_root_dir=root_dir,
             global_conf=conf_path,
             global_auto=auto_update,
             global_verbose=verbose,
@@ -839,11 +953,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print_version(sys.stdout)
         return 0
     if cmd == "config":
-        return _cmd_config(rest, global_conf=conf_path)
+        return _cmd_config(rest, global_conf=conf_path, global_root_dir=root_dir)
     if cmd == "update":
         return _cmd_update(
             rest,
             global_db=db_path,
+            global_root_dir=root_dir,
             global_conf=conf_path,
             global_verbose=verbose,
             global_progress=progress,
@@ -855,6 +970,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return _cmd_locate(
             rest,
             global_db=db_path,
+            global_root_dir=root_dir,
             global_conf=conf_path,
             global_auto=auto_update,
             global_verbose=verbose,
@@ -865,6 +981,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return _cmd_du(
             rest,
             global_db=db_path,
+            global_root_dir=root_dir,
             global_conf=conf_path,
             global_auto=auto_update,
             global_verbose=verbose,
@@ -877,6 +994,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return cmd_dust(
             rest,
             global_db=db_path,
+            global_root_dir=root_dir,
             global_conf=conf_path,
             global_auto=auto_update,
             global_verbose=verbose,
@@ -890,6 +1008,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return cmd_duc(
             rest,
             global_db=db_path,
+            global_root_dir=root_dir,
             global_conf=conf_path,
             global_auto=auto_update,
             global_verbose=verbose,
@@ -902,6 +1021,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return _cmd_ncdu(
             rest,
             global_db=db_path,
+            global_root_dir=root_dir,
             global_conf=conf_path,
             global_auto=auto_update,
             global_verbose=verbose,
@@ -912,6 +1032,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return _cmd_gdu(
             rest,
             global_db=db_path,
+            global_root_dir=root_dir,
             global_conf=conf_path,
             global_auto=auto_update,
             global_verbose=verbose,
@@ -922,6 +1043,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return _cmd_baobab(
             rest,
             global_db=db_path,
+            global_root_dir=root_dir,
             global_conf=conf_path,
             global_auto=auto_update,
             global_verbose=verbose,
@@ -934,6 +1056,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return cmd_gui(
             rest,
             global_db=db_path,
+            global_root_dir=root_dir,
             global_conf=conf_path,
             global_auto=auto_update,
             global_verbose=verbose,
@@ -946,6 +1069,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return _cmd_info(
             rest,
             global_db=db_path,
+            global_root_dir=root_dir,
             global_conf=conf_path,
             global_auto=auto_update,
             global_verbose=verbose,
@@ -965,6 +1089,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return cmd_gui(
             [cmd, *rest],
             global_db=db_path,
+            global_root_dir=root_dir,
             global_conf=conf_path,
             global_auto=auto_update,
             global_verbose=verbose,

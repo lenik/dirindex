@@ -121,7 +121,7 @@ class RemovableDetectionTests(unittest.TestCase):
         self.assertEqual(rem_mod.find_removable_mount("/media/usb/nested/x", removable_mounts=mounts), "/media/usb/nested")
         self.assertIsNone(rem_mod.find_removable_mount("/media/usb2", removable_mounts=mounts))
         self.assertIsNone(rem_mod.find_removable_mount("/media", removable_mounts=mounts))
-        self.assertEqual(rem_mod.removable_db_path("/media/usb"), "/media/usb/.dirindex")
+        self.assertEqual(rem_mod.removable_db_path("/media/usb"), "/media/usb/.dirindex/dirindex.db")
 
     def test_resolve_auto_update_precedence(self) -> None:
         with mock.patch.dict(os.environ, {}, clear=True):
@@ -201,10 +201,10 @@ class RemovableAndAutoWorkflowTests(unittest.TestCase):
                 self.assertIsNotNone(db.get_entry_by_path(os.path.join(self.usb_real, "photos", "vacation.jpg")))
 
     def test_query_on_removable_uses_local_dirindex_and_auto_updates_by_default(self) -> None:
-        usb_db = self.usb / ".dirindex"
+        usb_db = self.usb / ".dirindex" / "dirindex.db"
         self.assertFalse(usb_db.exists())
 
-        # First query on removable disk auto-creates <usb>/.dirindex and returns results
+        # First query on removable disk auto-creates <usb>/.dirindex/dirindex.db and returns results
         rc, out, err = self._run_cli(["dirindex", "du", "-s", "-b", str(self.usb)])
         self.assertEqual(rc, 0, msg=err)
         self.assertTrue(usb_db.is_file())
@@ -212,9 +212,10 @@ class RemovableAndAutoWorkflowTests(unittest.TestCase):
         # Main DB must NOT have been created
         self.assertFalse((self.datadir / "dirindex.db").exists())
 
-        # .dirindex itself must NOT be indexed inside the DB
+        # .dirindex directory and DB itself must NOT be indexed inside the DB
         with DirIndexDB(str(usb_db), read_only=True) as db:
             self.assertIsNone(db.get_entry_by_path(os.path.join(self.usb_real, ".dirindex")))
+            self.assertIsNone(db.get_entry_by_path(os.path.join(self.usb_real, ".dirindex", "dirindex.db")))
             self.assertIsNotNone(db.get_entry_by_path(os.path.join(self.usb_real, "photos", "vacation.jpg")))
 
         # Add a new file on the removable disk; query with locate auto-updates by default
@@ -304,10 +305,10 @@ class RemovableAndAutoWorkflowTests(unittest.TestCase):
         self.assertEqual(out.strip(), "")
 
     def test_update_on_removable_writes_local_dirindex_and_mixed_du(self) -> None:
-        # dirindex update <usb> writes to <usb>/.dirindex
+        # dirindex update <usb> writes to <usb>/.dirindex/dirindex.db
         rc, _out, err = self._run_cli(["dirindex", "update", str(self.usb)])
         self.assertEqual(rc, 0, msg=err)
-        self.assertTrue((self.usb / ".dirindex").is_file())
+        self.assertTrue((self.usb / ".dirindex" / "dirindex.db").is_file())
         self.assertFalse((self.datadir / "dirindex.db").exists())
 
         # Index host into main DB
